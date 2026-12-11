@@ -1,6 +1,6 @@
 # Paseo Workflows
 
-Create and run coding workflows with Paseo agents. Start with **Default** to plan, implement, and check a change. Add **GitHub PR Repair** or **GitLab MR Repair** when you want a workflow to open a request and respond to CI failures.
+Design reusable coding workflows in Paseo. A workflow is a sequence of connected steps: it can ask an agent to do work, run checks, and hand the result to another workflow or on to a GitHub pull request or GitLab merge request. Use the visual editor to choose and configure those steps for the way you work.
 
 ## Install
 
@@ -11,7 +11,7 @@ paseo plugin install github:maya8237/paseo-workflows
 paseo plugin ls
 ```
 
-In Paseo, open **Workflows** from the sidebar, choose **Default**, then start a run with a task and project. Git-based workflows need Git on the daemon; PR and MR workflows also need credentials for the selected provider.
+In Paseo, open **Workflows → Editor**. Choose **New workflow** to start from a template, or select an existing workflow and customize it in the editor. Save your changes, open **Runs**, choose **New run**, then select a project and enter the task. Git-based steps need Git on the daemon; PR and MR steps also need credentials for the selected provider.
 
 ## Docs and support
 
