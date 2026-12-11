@@ -1,0 +1,199 @@
+import { defineSettings } from "@getpaseo/plugin";
+import { z } from "zod";
+
+export const stages = [
+  "plan", "implement", "check", "review", "fix", "final", "branch", "commit", "push",
+  "mergeRequest", "watch", "call",
+] as const;
+export type Stage = typeof stages[number];
+
+const labels: Record<Stage, string> = {
+  plan: "Plan", implement: "Implement", check: "Run checks", review: "Code review",
+  fix: "Fix findings", final: "Final checks", branch: "Branch from default",
+  commit: "Commit", push: "Push", mergeRequest: "Open or reuse MR", watch: "Watch CI jobs", call: "Call workflow",
+};
+
+const deliveryOrder = ["branch", "commit", "review", "push", "mergeRequest", "watch", "fix", "call"] as const;
+
+const stageOrder = {
+  default: ["plan", "implement", "check", "review", "fix", "final", "commit", "push", "mergeRequest", "watch", "call"],
+  gitlab: deliveryOrder,
+  github: deliveryOrder,
+} as const satisfies Record<string, readonly Stage[]>;
+
+export const agentStages = new Set<Stage>(["plan", "implement", "review", "fix"]);
+export const commandStages = new Set<Stage>(["check", "final"]);
+
+const id = z.string().regex(/^[a-z0-9-]{1,80}$/);
+const named = z.object({ id, name: z.string().trim().min(1).max(100) });
+const command = z.object({
+  executable: z.string().trim().min(1).max(500),
+  args: z.array(z.string().max(4000)).max(80),
+  timeoutSeconds: z.number().int().min(1).max(1800),
+});
+const skill = named.extend({ instructions: z.string().trim().min(1).max(16000) });
+const agent = named.extend({
+  provider: z.string().trim().min(1).max(250),
+  mode: z.string().trim().max(250),
+  instructions: z.string().max(8000),
+  skills: z.array(id).max(20),
+  includeProviderSkills: z.boolean().optional(),
+});
+const hook = named.extend({ enabled: z.boolean(), command });
+const step = z.object({
+  stage: z.enum(stages),
+  enabled: z.boolean(),
+  agentId: id.nullable(),
+  targetWorkflowId: id.nullable().optional(),
+  before: z.array(id).max(20),
+  after: z.array(id).max(20),
+  commands: z.array(command).max(20),
+});
+const workflow = named.extend({
+  kind: z.enum(["default", "gitlab", "github"]),
+  enabled: z.boolean(),
+  hidden: z.boolean().optional(),
+  rounds: z.number().int().min(1).max(100),
+  steps: z.array(step).max(stages.length),
+});
+
+export type Command = z.infer<typeof command>;
+export type Skill = z.infer<typeof skill>;
+export type Agent = z.infer<typeof agent>;
+export const agentConfig = agent.pick({
+  id: true, provider: true, mode: true, instructions: true, skills: true, includeProviderSkills: true,
+});
+export type AgentConfig = z.infer<typeof agentConfig>;
+export type Hook = z.infer<typeof hook>;
+export type Step = z.infer<typeof step>;
+export type Workflow = z.infer<typeof workflow>;
+
+export function stageLabel(stage: Stage, kind: Workflow["kind"] = "default") {
+  if (stage === "mergeRequest") {
+    return kind === "github" ? "Open or reuse PR" : kind === "gitlab" ? labels[stage] : "Open or reuse PR/MR";
+  }
+  return labels[stage];
+}
+
+export function workflowNodes(workflow: Workflow) {
+  const byStage = new Map(workflow.steps.map(step => [step.stage, step]));
+  const order: readonly Stage[] = stageOrder[workflow.kind];
+  return {
+    ordered: order.flatMap(stage => byStage.get(stage) ?? []),
+    available: order.filter(stage => !byStage.has(stage)),
+    get: (stage: Stage) => byStage.get(stage),
+    enabled: (stage: Stage) => byStage.get(stage)?.enabled ?? false,
+  };
+}
+
+const defaultAgents: Agent[] = [
+  { id: "planner", name: "Planner", provider: "codex", mode: "read-only", instructions: "", skills: [] },
+  { id: "implementer", name: "Implementer", provider: "codex", mode: "auto", instructions: "", skills: [] },
+  { id: "reviewer", name: "Reviewer", provider: "codex", mode: "read-only", instructions: "", skills: [] },
+  { id: "fixer", name: "Fixer", provider: "codex", mode: "auto", instructions: "", skills: [] },
+];
+
+const role: Partial<Record<Stage, string>> = {
+  plan: "planner", implement: "implementer", review: "reviewer", fix: "fixer",
+};
+
+export function template(kind: Workflow["kind"], newId: string, name: string): Workflow {
+  return {
+    id: newId, name, kind, enabled: true, rounds: 5,
+    steps: stageOrder[kind].filter(stage => stage !== "call").map(stage => ({
+      stage,
+      enabled: kind !== "default" ? stage !== "fix" : !["push", "mergeRequest", "watch"].includes(stage),
+      agentId: role[stage] ?? null,
+      before: [], after: [], commands: [],
+    })),
+  };
+}
+
+const catalogSchema = z.object({
+  workflows: z.array(workflow).max(100).default([
+    template("default", "default", "Default"),
+    template("gitlab", "gitlab-mr-repair", "GitLab MR Repair"),
+    template("github", "github-pr-repair", "GitHub PR Repair"),
+  ]),
+  agents: z.array(agent).max(100).default(defaultAgents),
+  skills: z.array(skill).max(100).default([]),
+  hooks: z.array(hook).max(100).default([]),
+});
+
+export type Catalog = z.infer<typeof catalogSchema>;
+
+export function workflowChain(catalog: Catalog, entry: Workflow) {
+  const workflows: Workflow[] = [];
+  const visited = new Set<string>();
+  let next: Workflow | undefined = entry;
+  while (next?.enabled) {
+    if (visited.has(next.id)) {
+      return { workflows, issue: `Workflow calls form a loop: ${[...workflows, next].map(item => item.name).join(" → ")}.` };
+    }
+    visited.add(next.id);
+    workflows.push(next);
+    const call = workflowNodes(next).get("call");
+    next = call?.enabled ? catalog.workflows.find(item => item.id === call.targetWorkflowId) : undefined;
+  }
+  return { workflows };
+}
+
+export function workflowAgents(catalog: Catalog, workflows: readonly Workflow[]) {
+  const ids = new Set(workflows.flatMap(item => item.steps.filter(step => step.enabled).map(step => step.agentId)));
+  return catalog.agents.filter(agent => ids.has(agent.id));
+}
+
+export function catalogIssue(catalog: Catalog) {
+  for (const items of [catalog.workflows, catalog.agents, catalog.skills, catalog.hooks]) {
+    if (new Set(items.map(item => item.id)).size !== items.length) return "Each library entry needs a unique ID.";
+  }
+  for (const item of catalog.agents) {
+    if (item.skills.some(ref => !catalog.skills.some(skill => skill.id === ref))) {
+      return `Agent "${item.name}" references a missing skill.`;
+    }
+  }
+  for (const item of catalog.workflows) {
+    const nodes = workflowNodes(item);
+    if (item.steps.some((node, index) => node.stage !== nodes.ordered[index]?.stage)) {
+      return `Workflow "${item.name}" has an invalid step order.`;
+    }
+    for (const node of item.steps) {
+      if (node.stage === "call") {
+        if (node.enabled && !node.targetWorkflowId) return `Choose a workflow for ${item.name} → Call workflow.`;
+        if (node.targetWorkflowId === item.id) return `${item.name} cannot call itself.`;
+        if (node.targetWorkflowId && !catalog.workflows.some(target => target.id === node.targetWorkflowId)) {
+          return `${item.name} → Call workflow references a missing workflow.`;
+        }
+      }
+      if (node.agentId && !catalog.agents.some(agent => agent.id === node.agentId)) {
+        return `${item.name} → ${stageLabel(node.stage, item.kind)} references a missing agent.`;
+      }
+      if (node.enabled && agentStages.has(node.stage) && !node.agentId) {
+        return `Choose an agent for ${item.name} → ${stageLabel(node.stage, item.kind)}.`;
+      }
+      if ([...node.before, ...node.after].some(ref => !catalog.hooks.some(hook => hook.id === ref))) {
+        return `${item.name} → ${stageLabel(node.stage, item.kind)} references a missing hook.`;
+      }
+    }
+    const on = nodes.enabled;
+    if (item.kind !== "default" && on("fix") && !(on("commit") && on("push") && on("watch"))) {
+      return `${item.name} needs Commit, Push, and Watch CI jobs to repair CI.`;
+    }
+    if (item.kind === "default" && ((on("push") && !on("commit")) ||
+      ((on("mergeRequest") || on("watch")) && !on("push")))) {
+      return `${item.name} needs Commit for Push, and Push to open a PR/MR or watch CI.`;
+    }
+  }
+  for (const item of catalog.workflows) {
+    const { issue } = workflowChain(catalog, item);
+    if (issue) return issue;
+  }
+}
+
+export const workflowLibrary = defineSettings({
+  id: "workflow-library", scope: "host", version: 1,
+  schema: catalogSchema.superRefine((catalog, context) => {
+    const issue = catalogIssue(catalog);
+    if (issue) context.addIssue({ code: "custom", message: issue });
+  }),
+});

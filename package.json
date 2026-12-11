@@ -1,0 +1,40 @@
+{
+  "name": "paseo-workflows",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Build coding workflows and repair GitHub and GitLab CI with Paseo agents.",
+  "author": "maya8237",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maya8237/paseo-workflows.git"
+  },
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.client.tsx",
+    "index.server.ts",
+    "assets/",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "tsx --test test/delivery.test.ts",
+    "check": "npm run typecheck && npm run lint && npm test"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.19.0",
+    "@types/node": "24.19.5",
+    "@types/react": "19.2.18",
+    "eslint": "10.16.0",
+    "react": "19.3.1",
+    "react-native": "0.89.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0",
+    "zod": "4.6.7"
+  }
+}

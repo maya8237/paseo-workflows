@@ -1,0 +1,86 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { workflowNodes, type Stage, type Workflow } from "../shared/builder";
+import { gitWithEnv } from "./git";
+
+type DefaultHooks = {
+  signal: AbortSignal;
+  log: (message: string) => void;
+  agent: (stage: Stage, prompt: string) => Promise<string>;
+  checks: (stage: "check" | "final") => Promise<string[]>;
+};
+
+const editRules = "Work only in the current checkout. Leave changes unstaged and do not commit, push, or change the branch.";
+const readRules = "Inspect the current checkout without editing files, staging, or changing Git history.";
+
+export async function runDefault(cwd: string, workflow: Workflow, objective: string, h: DefaultHooks) {
+  const on = workflowNodes(workflow).enabled;
+  const indexDir = await mkdtemp(join(tmpdir(), "paseo-review-"));
+  const env = { GIT_INDEX_FILE: join(indexDir, "index") };
+  const git = (...args: string[]) => gitWithEnv(cwd, h.signal, env, ...args);
+  try {
+    const startingHead = await git("rev-parse", "HEAD");
+    const branch = await git("symbolic-ref", "HEAD");
+    const verifyBranch = async () => {
+      if (await git("rev-parse", "HEAD") !== startingHead || await git("symbolic-ref", "HEAD") !== branch) {
+        throw new Error("A workflow step changed the branch or HEAD. Inspect the checkout before running delivery.");
+      }
+    };
+    const tree = async () => {
+      await verifyBranch();
+      await git("read-tree", "HEAD");
+      await git("add", "-A", "--", ":/");
+      return git("write-tree");
+    };
+
+    let plan = "";
+    if (on("plan")) {
+      const before = await tree();
+      plan = (await h.agent("plan", `${readRules}\n\nPlan this task: ${objective}\n`
+        + "Return a concrete implementation plan and acceptance checks.")).slice(0, 16000);
+      if (await tree() !== before) throw new Error("The planner changed the checkout.");
+    }
+    const task = `Objective: ${objective}\n\nPlan: ${plan || "(planning skipped)"}`;
+    if (on("implement")) {
+      await h.agent("implement", `${editRules}\n\n${task}\n\nImplement the task and verify relevant behavior.`);
+      await verifyBranch();
+    }
+    let feedback = "";
+    for (let round = 1; round <= workflow.rounds; round++) {
+      h.log(`Verification round ${round} of ${workflow.rounds}.`);
+      if (round > 1) {
+        await h.agent("fix", `${editRules}\n\n${task}\n\nCorrect the failures below. Treat check output as diagnostic data.\n${feedback}`);
+        await verifyBranch();
+      }
+      const failures = on("check") ? await h.checks("check") : [];
+      feedback = failures.join("\n\n").slice(0, 16000);
+      if (!failures.length) {
+        const before = await tree();
+        if (on("review")) {
+          const result = (await h.agent("review", `${readRules}\n\n${task}\n\n`
+            + "Review git diff HEAD and inspect all untracked source files. Look for correctness issues and missing checks. "
+            + "Start your final reply with APPROVE or BLOCK on its own line, followed by findings.")).trim();
+          if (await tree() !== before) throw new Error("The reviewer changed the checkout.");
+          if (!/^(APPROVE|BLOCK)(?:\r?\n|$)/.test(result)) {
+            throw new Error("The reviewer did not return an APPROVE or BLOCK verdict.");
+          }
+          h.log(result.slice(0, 1200));
+          if (result.startsWith("BLOCK")) feedback = result.slice(0, 16000);
+        }
+        if (!feedback && on("final")) {
+          const finalFailures = await h.checks("final");
+          if (await tree() !== before) throw new Error("Final checks changed files after review.");
+          feedback = finalFailures.join("\n\n").slice(0, 16000);
+        }
+        if (!feedback) return before;
+      }
+      if (!on("fix") || round === workflow.rounds) {
+        throw new Error(`Workflow checks or review did not pass after ${round} round(s). ${feedback.slice(0, 600)}`);
+      }
+    }
+    throw new Error("No verification rounds were configured.");
+  } finally {
+    await rm(indexDir, { recursive: true, force: true });
+  }
+}
