@@ -2,17 +2,16 @@ import { useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, SettingsSection } from "@getpaseo/plugin/client/ui";
-import { workflowNodes, type Workflow } from "../shared/builder";
+import { catalogIssue, workflowNodes, type Workflow } from "../shared/builder";
 import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
-import { makeWorkflow } from "./builder";
-import { Action, Field, Toggle } from "./controls";
+import { FlowEditor, makeWorkflow } from "./builder";
+import { Action, Field } from "./controls";
 import { useWorkflowTheme } from "./theme";
 import { workflowLabel } from "./workflow-picker";
 
 const workflowTypes = { default: "Default", github: "GitHub PR Repair", gitlab: "GitLab MR Repair" } as const;
-type WorkflowForm = { name: string } & (
-  { action: "add"; kind: Workflow["kind"] } | { action: "edit"; id: string; enabled: boolean }
-);
+type WorkflowForm = { action: "add"; kind: Workflow["kind"]; name: string }
+  | { action: "edit"; revision: string; workflow: Workflow; dirty: boolean };
 
 function SelectionBox({ label, checked, disabled, change }: {
   label: string; checked: boolean | "mixed"; disabled?: boolean; change: () => void;
@@ -36,14 +35,15 @@ function SelectionBox({ label, checked, disabled, change }: {
   </Pressable>;
 }
 
-export function WorkflowSettings() {
+export function WorkflowSettings({ hostId }: { hostId: string }) {
   const { colors, styles, focus } = useWorkflowTheme();
   const [snapshot, setSnapshot] = useState<CatalogSnapshot>();
   const [refresh, reload] = useState(0);
+  const [width, setWidth] = useState(0);
   const [selected, select] = useState<string[]>([]);
   const [query, search] = useState("");
   const [form, setForm] = useState<WorkflowForm>();
-  const [confirming, confirm] = useState(false);
+  const [deleteIds, confirmDelete] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const writing = useRef(false);
@@ -55,23 +55,31 @@ export function WorkflowSettings() {
   const selectionIds = new Set(selection.map(item => item.id));
   const allShown = filtered.length > 0 && filtered.every(item => selectionIds.has(item.id));
   const someShown = filtered.some(item => selectionIds.has(item.id));
-  const callers = workflows.filter(item => {
+  const callersFor = (ids: Set<string>) => workflows.filter(item => {
     const target = workflowNodes(item).get("call")?.targetWorkflowId;
-    return !selectionIds.has(item.id) && target && selectionIds.has(target);
+    return !ids.has(item.id) && target && ids.has(target);
   });
+  const callers = callersFor(selectionIds);
+  const deleting = workflows.filter(item => deleteIds.includes(item.id));
+  const deletingIds = new Set(deleting.map(item => item.id));
+  const deleteCallers = callersFor(deletingIds);
   const disconnected = connection.status === "error" || connection.status === "closed";
 
-  const persist = async (next: Workflow[], clear = false) => {
+  const persist = async (next: Workflow[], previousRevision?: string) => {
     if (!snapshot || writing.current || disconnected) return;
+    const revision = previousRevision ?? snapshot.revision;
+    const values = { ...snapshot.values, workflows: next };
+    const issue = catalogIssue(values);
+    if (issue) { setError(issue); return; }
     writing.current = true;
     setSaving(true);
     setError("");
     try {
-      const saved = await save({ revision: snapshot.revision, values: { ...snapshot.values, workflows: next } });
-      setSnapshot(current => current?.revision === snapshot.revision ? saved : current);
-      if (clear) select([]);
+      const saved = await save({ revision, values });
+      setSnapshot(current => current?.revision === revision ? saved : current);
+      select(ids => ids.filter(id => next.some(item => item.id === id)));
       setForm(undefined);
-      confirm(false);
+      confirmDelete([]);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
     } finally {
@@ -83,58 +91,67 @@ export function WorkflowSettings() {
     ids.has(item.id) ? { ...item, hidden } : item));
   const saveForm = () => {
     if (!form || !snapshot) return;
+    if (form.action === "edit") {
+      void persist(workflows.map(item => item.id === form.workflow.id ? form.workflow : item), form.revision);
+      return;
+    }
     const name = form.name.trim();
     if (name.length < 1 || name.length > 100) {
       setError("Enter a workflow name of 1 to 100 characters.");
       return;
     }
-    if (form.action === "add") {
-      void persist([...workflows, makeWorkflow(snapshot.values, form.kind, name)]);
-    } else if (workflows.some(item => item.id === form.id)) {
-      void persist(workflows.map(item => item.id === form.id ? { ...item, name, enabled: form.enabled } : item));
-    }
+    void persist([...workflows, makeWorkflow(snapshot.values, form.kind, name)]);
   };
   const changeSelection = (ids: string[]) => {
     select(ids);
     setForm(undefined);
-    confirm(false);
+    confirmDelete([]);
     setError("");
   };
   const editWorkflow = (workflow: Workflow) => {
-    confirm(false);
+    if (!snapshot) return;
+    confirmDelete([]);
     setError("");
-    setForm({ action: "edit", id: workflow.id, name: workflow.name, enabled: workflow.enabled });
+    setForm({ action: "edit", revision: snapshot.revision, workflow, dirty: false });
   };
   const padded = { paddingHorizontal: 12, paddingVertical: 9 };
   const divider = { borderBottomWidth: 1, borderColor: colors.border };
 
-  return <SettingsSection title="Manage workflows" info="Changes apply immediately to the saved library on this host.">
+  return <SettingsSection title="Manage workflows" info="Hide, unhide, and delete take effect immediately. Use Save workflow to apply edits.">
     {disconnected ? <Action label="Reload workflows" icon="RotateCcw" onPress={() => reload(value => value + 1)} />
-      : !snapshot ? <Text style={styles.muted}>Loading workflows…</Text> : <View style={{ width: "100%", maxWidth: 780,
+      : !snapshot ? <Text style={styles.muted}>Loading workflows…</Text> : <View
+        onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ width: "100%", maxWidth: form?.action === "edit" ? undefined : 780,
         alignSelf: "flex-start", borderColor: colors.border, borderWidth: 1, borderRadius: 12,
         backgroundColor: colors.panel, overflow: "hidden" }}>
-        {form ? <View style={[styles.stack, padded]}>
-          <Text style={styles.heading}>{form.action === "add" ? "New workflow" : "Edit workflow"}</Text>
-          {form.action === "add" && <View style={styles.row}>
+        {form?.action === "edit" ? <View style={[styles.stack, padded]}>
+          <View style={[styles.row, { justifyContent: "space-between" }]}>
+            <Action label={form.dirty ? "Discard edits" : "Back to workflows"} icon="ArrowLeft" quiet disabled={saving}
+              onPress={() => { setForm(undefined); setError(""); }} />
+            <Action label="Save workflow" primary disabled={saving || !form.dirty} onPress={saveForm} />
+          </View>
+          {error && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
+          <FlowEditor hostId={hostId} workflow={form.workflow} catalog={snapshot.values} wide={width >= 920}
+            edit={workflow => { if (!writing.current) setForm({ ...form, workflow, dirty: true }); }} />
+        </View> : form?.action === "add" ? <View style={[styles.stack, padded]}>
+          <Text style={styles.heading}>New workflow</Text>
+          <View style={styles.row}>
             {(Object.keys(workflowTypes) as Workflow["kind"][]).map(kind => <Action key={kind} label={workflowTypes[kind]}
               active={kind === form.kind} disabled={saving} onPress={() => setForm({ ...form, kind })} />)}
-          </View>}
+          </View>
           <Field label="Workflow name" value={form.name} edit={name => setForm({ ...form, name })} />
-          {form.action === "edit" && <Toggle label="Workflow enabled" value={form.enabled} disabled={saving}
-            edit={enabled => setForm({ ...form, enabled })} />}
           <View style={styles.row}>
-            <Action label={form.action === "add" ? "Create workflow" : "Save workflow"} primary disabled={saving} onPress={saveForm} />
+            <Action label="Create workflow" primary disabled={saving} onPress={saveForm} />
             <Action label="Cancel" quiet disabled={saving} onPress={() => { setForm(undefined); setError(""); }} />
           </View>
-        </View> : confirming && selection.length > 0 ? <View style={[styles.stack, padded]}>
-          <Text style={styles.heading}>Delete workflows</Text>
-          <Text style={styles.body}>Delete {selection.length} {selection.length === 1 ? "workflow" : "workflows"}? Run history is kept.</Text>
-          <Text style={styles.muted} numberOfLines={3}>{selection.map(item => item.name).join(", ")}</Text>
-          {callers.length > 0 && <Text style={styles.muted}>Still called by {callers.map(item => item.name).join(", ")}.</Text>}
+        </View> : deleting.length > 0 ? <View style={[styles.stack, padded]}>
+          <Text style={styles.heading}>{deleting.length === 1 ? "Delete workflow" : "Delete workflows"}</Text>
+          <Text style={styles.body}>Delete {deleting.length} {deleting.length === 1 ? "workflow" : "workflows"}? Run history is kept.</Text>
+          <Text style={styles.muted} numberOfLines={3}>{deleting.map(item => item.name).join(", ")}</Text>
+          {deleteCallers.length > 0 && <Text style={styles.muted}>Still called by {deleteCallers.map(item => item.name).join(", ")}.</Text>}
           <View style={styles.row}>
-            <Action label="Confirm delete" icon="Trash2" danger disabled={saving || callers.length > 0}
-              onPress={() => void persist(workflows.filter(item => !selectionIds.has(item.id)), true)} />
-            <Action label="Cancel" quiet disabled={saving} onPress={() => confirm(false)} />
+            <Action label="Confirm delete" icon="Trash2" danger disabled={saving || deleteCallers.length > 0}
+              onPress={() => void persist(workflows.filter(item => !deletingIds.has(item.id)))} />
+            <Action label="Cancel" quiet disabled={saving} onPress={() => confirmDelete([])} />
           </View>
         </View> : <>
           <View style={[styles.row, padded, divider, { justifyContent: "space-between" }]}>
@@ -164,7 +181,7 @@ export function WorkflowSettings() {
               <Action label="Unhide selected" icon="Eye" disabled={saving || !selection.some(item => item.hidden)}
                 onPress={() => setVisibility(false)} />
               <Action label="Delete selected" icon="Trash2" quiet danger disabled={saving || callers.length > 0}
-                onPress={() => confirm(true)} />
+                onPress={() => confirmDelete(selection.map(item => item.id))} />
             </View>
             {callers.length > 0 && <Text style={styles.muted}>Called by {callers.map(item => item.name).join(", ")}.
               Remove those references or include the callers in the selection before deleting.</Text>}
@@ -184,12 +201,14 @@ export function WorkflowSettings() {
               <Action label={item.hidden ? "Unhide" : "Hide"} accessibilityLabel={`${item.hidden ? "Unhide" : "Hide"} ${item.name}`}
                 icon={item.hidden ? "Eye" : "EyeOff"} quiet disabled={saving}
                 onPress={() => setVisibility(!item.hidden, new Set([item.id]))} />
+              <Action label="Delete" accessibilityLabel={`Delete ${item.name}`} icon="Trash2" quiet danger disabled={saving}
+                onPress={() => confirmDelete([item.id])} />
               <Action label="Edit" accessibilityLabel={`Edit ${item.name}`} icon="Pencil" quiet disabled={saving}
                 onPress={() => editWorkflow(item)} />
             </View>)}
           </ScrollView> : <Text style={[styles.muted, padded]}>{workflows.length ? "No workflows match your search." : "No saved workflows."}</Text>}
         </>}
       </View>}
-    {error && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
+    {error && form?.action !== "edit" && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
   </SettingsSection>;
 }

@@ -201,7 +201,7 @@ function IfChecks({ checks, workflow, hooks, workspace, hostId, edit }: {
 }
 
 export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, wide, hostId, workspace }: {
-  workflow: Workflow; catalog: Catalog; edit: (next: Workflow) => void; remove: () => void; copy: () => void;
+  workflow: Workflow; catalog: Catalog; edit: (next: Workflow) => void; remove?: () => void; copy?: () => void;
   activeStep?: string; wide: boolean; hostId: string; workspace?: WorkspaceTarget;
 }) {
   const { colors, styles } = useWorkflowTheme();
@@ -352,12 +352,12 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
             <Field label={workflow.kind === "default" ? "Maximum verification rounds" : "Maximum CI repairs"}
               value={workflow.rounds ? String(workflow.rounds) : ""}
               edit={value => edit({ ...workflow, rounds: Number(value) })} numeric />
-            <View style={{ gap: 5, paddingTop: 11, borderTopWidth: 1, borderColor: colors.border }}>
-              <Action label="Duplicate workflow" icon="Copy" quiet onPress={copy} />
-              {callers.length > 0 && <Text style={styles.muted}>Called by {callers.map(item => item.name).join(", ")}.
+            {(copy || remove) && <View style={{ gap: 5, paddingTop: 11, borderTopWidth: 1, borderColor: colors.border }}>
+              {copy && <Action label="Duplicate workflow" icon="Copy" quiet onPress={copy} />}
+              {remove && callers.length > 0 && <Text style={styles.muted}>Called by {callers.map(item => item.name).join(", ")}.
                 Remove those references first.</Text>}
-              <Action label="Remove workflow" icon="Trash2" quiet danger disabled={callers.length > 0} onPress={remove} />
-            </View>
+              {remove && <Action label="Remove workflow" icon="Trash2" quiet danger disabled={callers.length > 0} onPress={remove} />}
+            </View>}
           </Section>
         )}
       </View>

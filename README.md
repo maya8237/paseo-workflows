@@ -21,7 +21,7 @@ Choose **Workflows** in the Paseo sidebar to see active and recent runs across t
 - **Save changes** writes the draft to Paseo host settings. Select **New run** to choose a project or enter an absolute directory path on the host. Git runs default to **New worktree** from the selected checkout’s current commit. Choose **Current checkout** to use an existing branch or worktree. Commit messages are generated automatically. You can override the PR or MR title in **Delivery options**.
 - Commands take an executable, one argument per line, and a timeout. Hooks run before or after the workflow step that references them. An unsuccessful hook stops the run. Review hook and check commands before enabling them.
 
-Select a node in **Editor** to see what it does and configure it under **Step Settings**. Use the workflow picker in **Editor** or **New run** to select a workflow. In **Plugin Settings → Paseo Workflows → Manage workflows**, add or rename workflows, or select several to hide, unhide, or delete together. These actions save immediately. **Show hidden** reveals hidden workflows in the Editor and Run pickers. Enabled hidden workflows remain callable.
+Select a node in **Editor** to see what it does and configure it under **Step Settings**. Use the workflow picker in **Editor** or **New run** to select a workflow. In **Plugin Settings → Paseo Workflows → Manage workflows**, add a workflow or use **Edit** to open its builder. Select several workflows to hide, unhide, or delete together, or use the actions on a single row. Visibility changes and confirmed deletions save immediately. **Show hidden** reveals hidden workflows in the Editor and Run pickers. Enabled hidden workflows remain callable.
 
 ## Skills
 

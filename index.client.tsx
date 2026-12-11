@@ -11,7 +11,7 @@ export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({
     id: "appearance", title: "Paseo Workflows", icon: "Workflow",
     Component: props => <WorkflowTheme theme={props.theme}>
-      <WorkflowSettings /><IntegrationSettings /><AgentToolsSettings /><AppearanceSettings />
+      <WorkflowSettings hostId={props.host.id} /><IntegrationSettings /><AgentToolsSettings /><AppearanceSettings />
     </WorkflowTheme>,
   });
   client.addScreen({
