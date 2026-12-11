@@ -7,6 +7,7 @@
 - Automated commit messages and linked PR and MR workflows to the preceding successful push.
 - Refreshes the request description from pushed commits and files while preserving notes.
 - Pauses a workflow when its agent stops or fails, with the option to continue in the same chat.
+- Fixed Codex Planner and Reviewer startup by applying read-only through the Codex sandbox.
 
 ## 0.0.1
 

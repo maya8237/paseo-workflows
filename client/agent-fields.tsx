@@ -50,6 +50,7 @@ export function AgentFields({ value, edit, skills, cwd }: {
   }));
   const mode = provider?.modes?.find(item => item.id === value.mode);
   const modes = (provider?.modes ?? []).map(item => ({ value: item.id, label: item.label }));
+  const modeOptions = providerId === "codex" ? keepChoice(modes, "read-only", "Read-only") : modes;
 
   return <View style={styles.stack}>
     <View style={{ gap: 4, borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 8 }}>
@@ -68,10 +69,11 @@ export function AgentFields({ value, edit, skills, cwd }: {
         disabled={!models.length && !modelId}
         onValueChange={model => edit({ ...value, provider: model ? `${providerId}/${model}` : providerId })} />
       <SettingsSelect label="Mode" value={value.mode}
-        options={[{ value: "", label: "Provider default" }, ...keepChoice(modes, value.mode)]}
-        disabled={!modes.length && !value.mode}
+        options={[{ value: "", label: "Provider default" }, ...keepChoice(modeOptions, value.mode)]}
+        disabled={!modeOptions.length && !value.mode}
         onValueChange={modeId => edit({ ...value, mode: modeId })}
-        hint={mode?.description ?? "Controls how the agent can use tools and edit files."} />
+        hint={providerId === "codex" && value.mode === "read-only"
+          ? "Uses the Codex read-only sandbox." : mode?.description ?? "Controls how the agent can use tools and edit files."} />
     </View>
     <Field label="Agent instructions" value={value.instructions} edit={instructions => edit({ ...value, instructions })} multiline
       hint="Extra instructions the agent receives alongside the workflow’s task."

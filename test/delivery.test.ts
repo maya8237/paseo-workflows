@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import type { PaseoAgentRunResult, PaseoAgentTimelineEvent } from "@getpaseo/client";
+import type { PaseoAgentRunResult, PaseoAgentTimelineEvent, PaseoWorkspaceAgentCreateOptions } from "@getpaseo/client";
 import { runInput, type DeliveryOptions } from "../shared/workflow";
 import { catalogIssue, workflowAvailable, workflowChain, workflowLaunchIssue, workflowLibrary, workflowNodes } from "../shared/builder";
 import { runDelivery } from "../server/delivery";
@@ -366,7 +366,12 @@ test("a stopped or failed agent can continue in the same chat, and a paused run 
     async archive() { archived++; },
   };
   const context = { paseo: { workspaces: { create: async () => ({
-    directory: work, agents: { create: async () => { created++; return mockAgent; } },
+    directory: work,
+    agents: { create: async ({ config }: PaseoWorkspaceAgentCreateOptions) => {
+      assert.deepEqual(config, { provider: "codex/test", modeId: "auto", options: { sandbox_mode: "read-only" } });
+      created++;
+      return mockAgent;
+    } },
   }) } } } as unknown as PluginHandlerContext;
   const runs = createWorkflowRuns(createRunHistory(directory));
   t.after(runs.dispose);

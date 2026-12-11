@@ -35,8 +35,15 @@ export async function runWorkflowAgent(
     provider = model.id.startsWith(`${provider}/`) ? model.id : `${provider}/${model.id}`;
   }
   signal.throwIfAborted();
+  const readOnlyCodex = provider.startsWith("codex/") && config.mode === "read-only";
   const agent = await workspace.agents.create({
-    title, config: { provider, ...(config.mode ? { modeId: config.mode } : {}) },
+    title,
+    config: {
+      provider,
+      ...(readOnlyCodex
+        ? { modeId: "auto", options: { sandbox_mode: "read-only" } }
+        : config.mode ? { modeId: config.mode } : {}),
+    },
     env: { GITLAB_TOKEN: "", GITHUB_TOKEN: "", GH_TOKEN: "" }, background: false,
   });
   let settled = false;
