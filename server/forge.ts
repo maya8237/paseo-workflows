@@ -59,6 +59,16 @@ export async function forgeToken(forge: Forge, host: string, signal?: AbortSigna
   if (fallback) return { token: fallback, bearer: false };
 }
 
+export function configuredForgeHost(forge: Forge) {
+  return forge === "github" ? "github.com" : process.env.GITLAB_HOST?.trim().toLowerCase() || "gitlab.com";
+}
+
+export async function forgeHasCredentials(forge: Forge, host = configuredForgeHost(forge), signal?: AbortSignal) {
+  const configured = configuredForgeHost(forge);
+  if (host !== configured && (forge === "github" || process.env.GITLAB_HOST)) return false;
+  return Boolean(await forgeToken(forge, host, signal, host === configured));
+}
+
 export function remoteProject(remote: string) {
   const scp = remote.match(/^(?:[^@/:]+@)?([^/:]+):([^/].+)$/);
   let url: URL;

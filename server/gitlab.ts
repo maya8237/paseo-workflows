@@ -18,7 +18,7 @@ export class GitLab {
 
   constructor(remote: string, private readonly signal: AbortSignal) {
     const { host, project } = remoteProject(remote);
-    const configuredHost = process.env.GITLAB_HOST?.toLowerCase();
+    const configuredHost = process.env.GITLAB_HOST?.trim().toLowerCase();
     if (configuredHost && host !== configuredHost) {
       throw new Error("The remote host must match GITLAB_HOST before sending the API token.");
     }

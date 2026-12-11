@@ -31,8 +31,8 @@ function createTheme(theme: PaseoTheme, pink: boolean) {
     switchThumb: "#dedfda",
     canvas: host.surface0,
     dots: host.border,
-    wire: host.foregroundMuted,
-    bypass: host.border,
+    wire: pink ? "#d43b86" : host.foregroundMuted,
+    bypass: pink ? "#e8a6c6" : host.border,
     halo: host.surface2,
   };
   const focus = Platform.select({ web: { outlineColor: colors.accent } as ViewStyle });

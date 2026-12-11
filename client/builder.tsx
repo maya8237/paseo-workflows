@@ -12,6 +12,7 @@ import { Action, Checklist, Choices, Field, Section, Toggle } from "./controls";
 import { useWorkflowTheme } from "./theme";
 import { AgentFields } from "./agent-fields";
 import { ProjectChoices } from "./projects";
+import { WorkflowIntegrationWarning } from "./integrations";
 import type { WorkspaceTarget } from "./run-setup";
 
 export function makeId(items: { id: string }[], prefix: string) {
@@ -210,7 +211,10 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
   const [projectScope, setProjectScope] = useState(Boolean(workflow.projectId));
   const nodes = workflowNodes(workflow);
   const step = selected ? nodes.get(selected) : undefined;
-  const callers = catalog.workflows.filter(item => workflowNodes(item).get("call")?.targetWorkflowId === workflow.id);
+  const callers = catalog.workflows.filter(item => {
+    const call = workflowNodes(item).get("call");
+    return call?.targetWorkflowId === workflow.id || Object.values(call?.routes ?? {}).includes(workflow.id);
+  });
   const callTarget = catalog.workflows.find(item => item.id === nodes.get("call")?.targetWorkflowId);
   const stickyCanvas = wide && Platform.select({ web: { position: "sticky", top: 12 } as unknown as ViewStyle });
   const updateStep = (next: Step) => edit({
@@ -282,6 +286,25 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
                 change={targetWorkflowId => updateStep({ ...step, targetWorkflowId })} />
               {step.targetWorkflowId && !step.enabled && <Action label="Clear workflow"
                 onPress={() => updateStep({ ...step, targetWorkflowId: null })} />}
+              <Text style={styles.heading}>Switch by remote provider</Text>
+              <Text style={styles.muted}>Choose a workflow for GitHub or GitLab remotes. Fallback runs when no provider case matches.</Text>
+              {(["github", "gitlab", "fallback"] as const).map(route => <View key={route} style={styles.stack}>
+                <Text style={styles.caption}>{route === "fallback" ? "FALLBACK" : route.toUpperCase()}</Text>
+                {step.routes?.[route] && (() => {
+                  const target = catalog.workflows.find(item => item.id === step.routes?.[route]);
+                  return target && target.kind !== "default" ? <WorkflowIntegrationWarning kinds={[target.kind]} /> : null;
+                })()}
+                <Choices items={catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId))
+                  .map(item => ({ id: item.id, name: item.enabled ? item.name : `${item.name} (off)` }))}
+                  selected={step.routes?.[route] ? [step.routes[route]!] : []}
+                  empty="Create another workflow to use this route."
+                  change={targetWorkflowId => updateStep({ ...step, routes: { ...step.routes, [route]: targetWorkflowId } })} />
+                {step.routes?.[route] && <Action label="Clear route" quiet onPress={() => {
+                  const routes = { ...step.routes };
+                  delete routes[route];
+                  updateStep({ ...step, routes });
+                }} />}
+              </View>)}
             </>}
             {agentStages.has(step.stage) && <>
               <Text style={styles.muted}>Agent</Text>
@@ -322,6 +345,7 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
           </View>
         ) : (
           <Section title="Workflow settings">
+            {workflow.kind !== "default" && <WorkflowIntegrationWarning kinds={[workflow.kind]} />}
             <Field label="Name" value={workflow.name} edit={name => edit({ ...workflow, name })} />
             <View style={styles.stack}>
               <Text style={styles.body}>Available in</Text>
@@ -343,12 +367,19 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
               </>}
             </View>
             <Toggle label="Workflow enabled" value={workflow.enabled} edit={enabled => edit({ ...workflow, enabled })} />
+            {workflow.kind === "default" && <Toggle label="Route to enabled Git provider"
+              value={workflow.autoRoute ?? false}
+              edit={autoRoute => edit({ ...workflow, autoRoute })} />}
+            {workflow.kind === "default" && <Text style={styles.muted}>Uses the selected remote’s matching provider workflow only when that integration is enabled and signed in. Without one, Default stays local.</Text>}
             <Toggle label="Hide from workflow picker" value={workflow.hidden ?? false}
               edit={hidden => edit({ ...workflow, hidden })} />
             <Text style={styles.muted}>Other workflows can still call this workflow.</Text>
             {(nodes.enabled("mergeRequest") || nodes.enabled("watch")) &&
               <Toggle label={workflow.kind === "gitlab" ? "Update MR description" : workflow.kind === "github" ? "Update PR description" : "Update PR or MR description"}
                 value={workflow.updateDescription ?? true} edit={updateDescription => edit({ ...workflow, updateDescription })} />}
+            {nodes.enabled("push") && <Toggle label="Require approval before push"
+              value={workflow.requirePushApproval ?? false}
+              edit={requirePushApproval => edit({ ...workflow, requirePushApproval })} />}
             <Field label={workflow.kind === "default" ? "Maximum verification rounds" : "Maximum CI repairs"}
               value={workflow.rounds ? String(workflow.rounds) : ""}
               edit={value => edit({ ...workflow, rounds: Number(value) })} numeric />

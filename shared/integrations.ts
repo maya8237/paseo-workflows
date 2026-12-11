@@ -20,8 +20,12 @@ export const tokenStatus = defineRpc({
   output: z.object({ github: z.boolean(), gitlab: z.boolean() }),
 });
 
-export function integrationIssue(kind: "default" | Forge, settings: Integrations) {
-  if (kind !== "default" && !settings[kind]) {
-    return `${forges[kind].name} integration is off. Turn it on in Plugin Settings → Paseo Workflows → Integrations.`;
+export function integrationIssue(kind: "default" | Forge, settings: Integrations, credentials?: Partial<Integrations>) {
+  if (kind === "default") return;
+  const { name, cli } = forges[kind];
+  if (credentials?.[kind] === false) {
+    const hostHint = kind === "gitlab" ? " For self-managed GitLab, set GITLAB_HOST to its hostname and port if needed." : "";
+    return `${name} credentials are missing. Sign in with ${cli} on the Paseo host or set a token.${hostHint} Refresh credentials in Plugin Settings.`;
   }
+  if (!settings[kind]) return `${name} integration is off. Turn it on in Plugin Settings → Paseo Workflows → Integrations.`;
 }

@@ -3,7 +3,7 @@ import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-na
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { catalogIssue, workflowNodes, type Workflow } from "../shared/builder";
-import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
+import { catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, makeWorkflow } from "./builder";
 import { Action, Field } from "./controls";
 import { useWorkflowTheme } from "./theme";
@@ -49,6 +49,12 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
   const writing = useRef(false);
   const connection = useSubscription(watchCatalog, { refresh }, setSnapshot);
   const save = useRpc(saveCatalog);
+  const loadVersions = useRpc(catalogVersions);
+  const restoreVersion = useRpc(restoreCatalogVersion);
+  const [versions, setVersions] = useState<Awaited<ReturnType<typeof loadVersions>>["versions"]>([]);
+  const [showVersions, setShowVersions] = useState(false);
+  const [restoreCandidate, confirmRestore] = useState<string>();
+  const historyRequest = useRef(0);
   const workflows = snapshot?.values.workflows ?? [];
   const filtered = workflows.filter(item => workflowLabel(item).toLowerCase().includes(query.trim().toLowerCase()));
   const selection = workflows.filter(item => selected.includes(item.id));
@@ -102,6 +108,27 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
     }
     void persist([...workflows, makeWorkflow(snapshot.values, form.kind, name)]);
   };
+  const showHistory = async () => {
+    if (form?.action !== "edit") return;
+    const id = form.workflow.id;
+    const request = ++historyRequest.current;
+    setError("");
+    try {
+      const result = await loadVersions({ workflowId: id });
+      if (request !== historyRequest.current || form?.action !== "edit" || form.workflow.id !== id) return;
+      setVersions(result.versions);
+      setShowVersions(true);
+    } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
+  };
+  const restore = async (version: string) => {
+    if (!snapshot || form?.action !== "edit" || writing.current) return;
+    writing.current = true; setSaving(true); setError("");
+    try {
+      const saved = await restoreVersion({ revision: snapshot.revision, version, workflowId: form.workflow.id });
+      setSnapshot(saved); setForm(undefined); setShowVersions(false);
+    } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
+    finally { writing.current = false; setSaving(false); }
+  };
   const changeSelection = (ids: string[]) => {
     select(ids);
     setForm(undefined);
@@ -112,6 +139,10 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
     if (!snapshot) return;
     confirmDelete([]);
     setError("");
+    historyRequest.current++;
+    setVersions([]);
+    confirmRestore(undefined);
+    setShowVersions(false);
     setForm({ action: "edit", revision: snapshot.revision, workflow, dirty: false });
   };
   const padded = { paddingHorizontal: 12, paddingVertical: 9 };
@@ -129,6 +160,23 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
               onPress={() => { setForm(undefined); setError(""); }} />
             <Action label="Save workflow" primary disabled={saving || !form.dirty} onPress={saveForm} />
           </View>
+          {!showVersions ? <Action label="Version history" icon="History" quiet disabled={saving} onPress={() => void showHistory()} />
+            : <View style={[styles.stack, { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10 }]}>
+              <View style={[styles.row, { justifyContent: "space-between" }]}>
+                <Text style={styles.heading}>Version history</Text>
+                <Action label="Close" quiet onPress={() => setShowVersions(false)} />
+              </View>
+              {versions.length ? versions.map(item => <View key={item.revision} style={[styles.row, { justifyContent: "space-between" }]}>
+                <Text style={styles.muted}>{new Date(item.savedAt).toLocaleString()} · {item.workflow?.name ?? "Workflow deleted"}</Text>
+                <Action label="Restore" icon="RotateCcw" quiet disabled={saving || !item.workflow}
+                  onPress={() => confirmRestore(item.revision)} />
+              </View>) : <Text style={styles.muted}>No earlier versions yet. Saved edits appear here.</Text>}
+              {restoreCandidate && <View style={styles.row}>
+                <Text style={styles.muted}>Restore this version and replace the current draft?</Text>
+                <Action label="Confirm restore" primary disabled={saving} onPress={() => void restore(restoreCandidate)} />
+                <Action label="Cancel" quiet disabled={saving} onPress={() => confirmRestore(undefined)} />
+              </View>}
+            </View>}
           {error && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
           <FlowEditor hostId={hostId} workflow={form.workflow} catalog={snapshot.values} wide={width >= 920}
             edit={workflow => { if (!writing.current) setForm({ ...form, workflow, dirty: true }); }} />

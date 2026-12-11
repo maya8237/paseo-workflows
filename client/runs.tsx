@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Linking, Pressable, Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { isActiveRun, isPausedRun, read, resume, stop, type RunFeed, type RunSummary, type Status } from "../shared/workflow";
+import { approvePush, isActiveRun, isPausedRun, read, resume, stop, type RunFeed, type RunSummary, type Status } from "../shared/workflow";
 import { AgentChats } from "./run-agents";
 import { elapsedTime, RunActivity, RunJobs } from "./run-activity";
 import { Action, Section } from "./controls";
@@ -10,6 +10,7 @@ import { useWorkflowTheme } from "./theme";
 
 const phases = {
   running: { label: "Running", icon: "Loader" },
+  approval: { label: "Needs approval", icon: "ShieldCheck" },
   agent_stopped: { label: "Agent stopped", icon: "CirclePause" },
   agent_failed: { label: "Agent failed", icon: "CircleAlert" },
   stopping: { label: "Stopping", icon: "CirclePause" },
@@ -71,6 +72,7 @@ export function Runs({ runId, choose, openAgent, newRun, wide }: {
   const readRuns = useRpc(read);
   const stopRun = useRpc(stop);
   const resumeRun = useRpc(resume);
+  const approve = useRpc(approvePush);
   const [feed, setFeed] = useState<RunFeed | null>(null);
   const [error, setError] = useState("");
   const [stopping, setStopping] = useState(false);
@@ -109,6 +111,16 @@ export function Runs({ runId, choose, openAgent, newRun, wide }: {
       setStopping(false);
     }
   };
+  const approveSelected = async () => {
+    if (!run || stopping) return;
+    setStopping(true);
+    try {
+      if (!run.approvalGateId) throw new Error("The approval request has changed. Refresh the run.");
+      await approve({ runId: run.id, gateId: run.approvalGateId }); refresh(key => key + 1);
+    }
+    catch (problem) { setError(String(problem)); }
+    finally { setStopping(false); }
+  };
   const link = (url: string) => {
     if (/^https:\/\//i.test(url)) void Linking.openURL(url).catch(problem => setError(String(problem)));
   };
@@ -136,12 +148,15 @@ export function Runs({ runId, choose, openAgent, newRun, wide }: {
           </View>
           {run.step && isActiveRun(run) && <Text style={styles.body}>{run.step}</Text>}
           {isPausedRun(run) && <Text style={styles.muted}>Send a new message in the agent’s chat to continue this run.</Text>}
+          {run.phase === "approval" && <Text style={styles.body}>Commit {run.approvalCommit?.slice(0, 12)} on {run.approvalBranch ?? "the current branch"} is waiting for your approval before push. Review the checkout, then approve or stop the run.</Text>}
           <View style={styles.row}>
             {run.mergeRequestUrl && <Action label={/^https:\/\/github\.com\//i.test(run.mergeRequestUrl) ? "Open pull request" : "Open merge request"}
               icon="GitPullRequest" onPress={() => link(run.mergeRequestUrl!)} />}
             {run.pipelineUrl && <Action label="Open CI run" icon="ExternalLink" onPress={() => link(run.pipelineUrl!)} />}
             {isActiveRun(run) && <Action label="Stop run" icon="Square" disabled={stopping || run.phase === "stopping"}
               onPress={() => void updateSelected("stop")} />}
+            {run.phase === "approval" && <Action label="Approve push" icon="ShieldCheck" primary disabled={stopping}
+              onPress={() => void approveSelected()} />}
             {run.phase === "cancelled" && run.canResume && <Action label="Resume run" icon="Play" primary disabled={stopping}
               onPress={() => void updateSelected("resume")} />}
           </View>

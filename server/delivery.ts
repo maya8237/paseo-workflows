@@ -8,15 +8,19 @@ import { remoteProject, type ChangeRequest, type CheckWatch } from "./forge";
 import { git } from "./git";
 import { summarizePushedChanges } from "./change-description";
 
-export type PushedCommit = { branch: string; sha: string; remoteHash: string };
+export type PushedCommit = { branch: string; sha: string; remoteHash: string; fixes?: number; requiredJobs?: string[] };
 
 type Hooks = Pick<CheckWatch, "signal" | "log" | "urls" | "updateJobs"> & {
   agent: (kind: "review" | "fix", prompt: string) => Promise<string>;
   before?: (stage: Stage) => Promise<void>;
   after?: (stage: Stage) => Promise<void>;
   deliveryTree?: string;
+  remoteHash?: string;
   pushed?: PushedCommit;
+  pendingPush?: PushedCommit;
+  onPendingPush?: (commit: PushedCommit) => Promise<void>;
   onPush?: (commit: PushedCommit, tree?: string) => Promise<void>;
+  approvePush?: (sha: string) => Promise<void>;
   onBranch?: (branch: string) => Promise<void>;
   integrations?: Integrations;
 };
@@ -52,20 +56,28 @@ export async function runDelivery(cwd: string, kind: "default" | Forge, o: Deliv
   if (issue) throw new Error(issue);
   let deliveryTree = h.deliveryTree;
   let pushed = h.pushed;
+  const pending = h.pendingPush;
   const head = () => g("rev-parse", "HEAD");
   const current = () => g("symbolic-ref", "--short", "HEAD");
   const dirty = () => g("status", "--porcelain=v1", "--untracked-files=all");
   let branch = await current();
-  const needsRemote = needsDeliveryRemote(o) || Boolean(pushed);
+  const needsRemote = needsDeliveryRemote(o) || Boolean(pushed || pending);
   const remote = needsRemote ? await deliveryRemote(cwd, h.signal, o.remote) : "";
   const remoteHash = createHash("sha256").update(remote).digest("hex");
+  if (h.remoteHash && h.remoteHash !== remoteHash) throw new Error("The Git remote changed after routing.");
   const forge = needsRemote ? deliveryForge(kind, remote) : undefined;
   const remoteIssue = forge && integrationIssue(forge, settings);
   if (remoteIssue) throw new Error(remoteIssue);
   const api = forge === "github" ? new GitHub(remote, h.signal) : forge === "gitlab" ? new GitLab(remote, h.signal) : undefined;
   const target = await api?.defaultBranch();
   if (api && !target) throw new Error(`${api.name} has no default branch.`);
-  if (pushed) {
+  if (pending) {
+    if (!o.push || !o.requirePushApproval || pending.branch !== branch || pending.sha !== await head() ||
+      pending.remoteHash !== remoteHash || await dirty()) {
+      throw new Error("The checkout or remote changed since this push was queued for approval.");
+    }
+    if (pending.fixes) deliveryTree = undefined;
+  } else if (pushed) {
     if (pushed.branch !== branch || pushed.sha !== await head() || pushed.remoteHash !== remoteHash || await dirty()) {
       throw new Error("The checkout or remote changed after the earlier push. Push the updated commit before calling this workflow.");
     }
@@ -132,27 +144,38 @@ export async function runDelivery(cwd: string, kind: "default" | Forge, o: Deliv
     await h.after?.("review");
     return result;
   };
-  const push = async (sha: string) => {
+  const requiredJobs = new Set(pending?.requiredJobs ?? pushed?.requiredJobs ?? o.jobs);
+  const push = async (sha: string, fixes = 0) => {
     await h.before?.("push");
     if (deliveryTree && await g("rev-parse", `${sha}^{tree}`) !== deliveryTree) {
       throw new Error("The commit selected for push differs from the verified checkout.");
     }
     await review(sha, "push");
     await verifyHead(sha);
+    const next = { branch, sha, remoteHash, fixes, requiredJobs: [...requiredJobs] };
+    if (o.requirePushApproval) {
+      if (!h.approvePush) throw new Error("This workflow requires a push approval handler.");
+      await h.onPendingPush?.(next);
+      await h.approvePush(sha);
+      await verifyHead(sha);
+      if (await dirty()) {
+        throw new Error("The branch or working tree changed while push approval was pending. Inspect the checkout before pushing.");
+      }
+    }
     if (await g("remote", "get-url", "--push", "--all", o.remote) !== remote) {
       throw new Error("The Git push remote changed during the workflow.");
     }
     await g("push", "--", o.remote, `${sha}:refs/heads/${branch}`);
-    pushed = { branch, sha, remoteHash };
+    pushed = next;
     await h.onPush?.(pushed, deliveryTree);
     h.log(`Pushed ${branch} at ${sha.slice(0, 12)}.`);
     await h.after?.("push");
   };
 
-  if (!pushed && o.commit && !await commitChanges(o.commitMessage)) h.log("The working tree has no changes to commit.");
+  if (!pushed && !pending && o.commit && !await commitChanges(o.commitMessage)) h.log("The working tree has no changes to commit.");
   let sha = await head();
   if (o.repair && await dirty()) throw new Error("Automatic repair requires a clean working tree.");
-  if (!pushed && o.push) await push(sha);
+  if (pending || (!pushed && o.push)) await push(sha, pending?.fixes);
   if (!api || !target || !(o.mergeRequest || o.watch)) return { deliveryTree, pushed };
   let request: ChangeRequest | undefined;
   const refreshDescription = async () => {
@@ -179,9 +202,8 @@ export async function runDelivery(cwd: string, kind: "default" | Forge, o: Deliv
   }
 
   if (!o.watch) return { deliveryTree, pushed };
-  const requiredJobs = new Set(o.jobs);
   const { log, signal, urls } = h;
-  for (let fixes = 0; ; fixes++) {
+  for (let fixes = pushed?.fixes ?? 0; ; fixes++) {
     await h.before?.("watch");
     const failures = await api.waitForChecks({ branch, sha, request, options: o, requiredJobs, log, signal, urls, updateJobs: h.updateJobs });
     await h.after?.("watch");
@@ -215,7 +237,7 @@ export async function runDelivery(cwd: string, kind: "default" | Forge, o: Deliv
       throw new Error("The repair agent left no changes to commit.");
     }
     sha = await head();
-    await push(sha);
+    await push(sha, fixes + 1);
     await refreshDescription();
   }
 }

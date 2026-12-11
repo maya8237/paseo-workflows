@@ -30,12 +30,12 @@ const summary = z.object({
   id: z.uuid(), workflowId: z.string(), workflowName: z.string(), title: z.string(),
   target: z.object({ kind: z.enum(["project", "directory", "workspace"]), label: z.string(), directory: z.string() }),
   startedAt: z.number(), finishedAt: z.number().optional(),
-  phase: z.enum(["running", "agent_stopped", "agent_failed", "stopping", "succeeded", "failed", "cancelled"]),
+  phase: z.enum(["running", "approval", "agent_stopped", "agent_failed", "stopping", "succeeded", "failed", "cancelled"]),
   step: z.string().optional(),
 });
 export type RunSummary = z.infer<typeof summary>;
 export const isPausedRun = (run: Pick<RunSummary, "phase">) => run.phase === "agent_stopped" || run.phase === "agent_failed";
-export const isActiveRun = (run: Pick<RunSummary, "phase">) => run.phase === "running" || run.phase === "stopping" || isPausedRun(run);
+export const isActiveRun = (run: Pick<RunSummary, "phase">) => run.phase === "running" || run.phase === "approval" || run.phase === "stopping" || isPausedRun(run);
 export const status = summary.extend({
   messages: z.array(z.string()),
   events: z.array(runEvent).default([]),
@@ -46,6 +46,9 @@ export const status = summary.extend({
   checkoutMode: checkoutMode.optional(),
   activeWorkflowId: z.string().optional(),
   canResume: z.boolean().optional(),
+  approvalGateId: z.string().optional(),
+  approvalCommit: z.string().optional(),
+  approvalBranch: z.string().optional(),
   agents: z.array(runAgent),
 });
 export type Status = z.infer<typeof status>;
@@ -73,6 +76,7 @@ export type DeliveryOptions = Pick<RunInput, "title" | "remote" | "jobs" | "wait
   repair: boolean;
   review: boolean;
   maxFixes: number;
+  requirePushApproval?: boolean;
 };
 
 export const start = defineRpc({ name: "workflow.start", input: runInput, output: status });
@@ -89,3 +93,4 @@ export const read = defineRpc({
 export type RunFeed = z.output<typeof read.output>;
 export const stop = defineRpc({ name: "workflow.stop", input: z.object({ runId: z.uuid() }), output: status });
 export const resume = defineRpc({ name: "workflow.resume", input: stop.input, output: status });
+export const approvePush = defineRpc({ name: "workflow.approve-push", input: stop.input.extend({ gateId: z.uuid() }), output: status });

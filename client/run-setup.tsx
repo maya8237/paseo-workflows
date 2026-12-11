@@ -6,6 +6,7 @@ import { integrationIssue, integrationSettings } from "../shared/integrations";
 import { runInput, start, type RunInput, type Status } from "../shared/workflow";
 import { AgentOverrides } from "./run-agents";
 import { Action, Field, Section } from "./controls";
+import { useIntegrationCredentials } from "./integrations";
 import { ProjectChoices, useSelectedProject } from "./projects";
 import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
@@ -19,6 +20,7 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
   const { colors, styles } = useWorkflowTheme();
   const startRun = useRpc(start);
   const integrations = useSettings(integrationSettings);
+  const { credentials } = useIntegrationCredentials();
   const [targetKind, setTargetKind] = useState<RunInput["target"]["kind"]>(workspace ? "workspace" : "project");
   const [checkoutMode, setCheckoutMode] = useState<RunInput["checkoutMode"]>("worktree");
   const [projectId, setProjectId] = useState("");
@@ -39,18 +41,35 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
   const hiddenCount = available.filter(item => item.hidden).length;
   const picker = available.filter(item => showHidden || !item.hidden);
   const workflow = picker.find(item => item.id === selected) ?? picker.find(item => item.enabled) ?? picker[0];
-  const chain = workflow ? workflowChain(catalog, workflow).workflows : [];
+  const fallback = workflow ? workflowChain(catalog, workflow).workflows : [];
+  const switchIndex = fallback.findIndex(item => {
+    const call = workflowNodes(item).get("call");
+    return call?.enabled && call.routes;
+  });
+  const chain = switchIndex < 0 ? fallback : fallback.slice(0, switchIndex + 1);
+  const possible = workflow && switchIndex >= 0
+    ? [...new Map([fallback, workflowChain(catalog, workflow, "github").workflows,
+      workflowChain(catalog, workflow, "gitlab").workflows].flat().map(item => [item.id, item])).values()]
+    : chain;
   const launchIssue = workflowLaunchIssue(chain) ?? (integrations.status === "ready"
-    ? chain.map(item => integrationIssue(item.kind, integrations.values)).find(Boolean)
+    ? chain.map(item => integrationIssue(item.kind, integrations.values, { github: credentials?.github })).find(Boolean)
     : integrations.status === "loading" ? undefined : "Integration settings are unavailable. Check Plugin Settings.");
-  const steps = chain.flatMap(item => workflowNodes(item).ordered);
+  const integrationWarning = !launchIssue && integrations.status === "ready"
+    ? chain.map(item => integrationIssue(item.kind, integrations.values, credentials)).find(Boolean) : undefined;
+  const automaticDelivery = chain.some(item => item.autoRoute);
+  const noProvider = credentials && integrations.status === "ready" &&
+    !((credentials.github && integrations.values.github) || (credentials.gitlab && integrations.values.gitlab));
+  const possibleDelivery = automaticDelivery && !noProvider;
+  const steps = (automaticDelivery && noProvider ? chain : possible).flatMap(item => workflowNodes(item).ordered);
   const nodeEnabled = (stage: Stage) => steps.some(step => step.stage === stage && step.enabled);
-  const needsTask = chain.some(item => item.kind === "default");
-  const requestKind = chain.find(item => workflowNodes(item).enabled("mergeRequest"))?.kind;
+  const needsTask = possible.some(item => item.kind === "default");
+  const requestKind = switchIndex < 0 ? chain.find(item => workflowNodes(item).enabled("mergeRequest"))?.kind : undefined;
   const requestTitle = requestKind === "github" ? "PR title" : requestKind === "gitlab" ? "MR title" : "PR/MR title";
-  const editTitle = nodeEnabled("mergeRequest");
-  const editRemote = nodeEnabled("push") || nodeEnabled("mergeRequest") || nodeEnabled("watch") || nodeEnabled("branch");
-  const agents = workflowAgents(catalog, chain);
+  const editTitle = possibleDelivery || nodeEnabled("mergeRequest");
+  const editRemote = switchIndex >= 0 || possibleDelivery || nodeEnabled("push") || nodeEnabled("mergeRequest") ||
+    nodeEnabled("watch") || nodeEnabled("branch");
+  const watchJobs = possibleDelivery || nodeEnabled("watch");
+  const agents = workflowAgents(catalog, possible);
   const runOverrides = (overrides[workflow?.id ?? ""] ?? []).filter(config => agents.some(agent => agent.id === config.id));
   const cwd = targetKind === "directory" ? directory.trim() : targetKind === "workspace" ? workspace?.directory : projectDirectory;
   let target: RunInput["target"] | undefined;
@@ -114,8 +133,13 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
         icon={showHidden ? "EyeOff" : "Eye"} quiet onPress={() => setShowHidden(value => !value)} /></View>}
       {chain.length > 1 && <Text style={styles.muted}>{chain.map(item => item.name).join(" → ")}</Text>}
       {launchIssue && <Text style={[styles.body, { color: colors.danger }]}>{launchIssue}</Text>}
+      {integrationWarning && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{integrationWarning}</Text>}
+      {automaticDelivery && <Text style={styles.muted}>{noProvider
+        ? "No Git integration with credentials is enabled. This workflow can run locally."
+        : "Delivery uses the workflow matching the Git remote when that integration has credentials."}</Text>}
+      {!automaticDelivery && switchIndex >= 0 && <Text style={styles.muted}>The selected Git remote determines the Switch route.</Text>}
       {needsTask && <Field label="Task" value={input.objective} edit={objective => setInput({ ...input, objective })} multiline />}
-      {nodeEnabled("watch") && <>
+      {watchJobs && <>
         <Field label="Job names" hint="Enter one name per line. Leave blank to watch all jobs." value={input.jobs}
           edit={jobs => setInput({ ...input, jobs })} multiline />
       </>}
@@ -128,7 +152,7 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
           placeholder={needsTask ? input.objective.trim().split("\n")[0] || "Uses the first line of the task" : workflow?.name}
           value={input.title} edit={title => setInput({ ...input, title })} />}
         {editRemote && <Field label="Git remote" value={input.remote} edit={remote => setInput({ ...input, remote })} />}
-        {nodeEnabled("watch") &&
+        {watchJobs &&
         <Field label="CI timeout in minutes per commit" value={input.wait} edit={wait => setInput({ ...input, wait })} numeric />
         }
       </>}

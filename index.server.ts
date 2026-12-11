@@ -1,11 +1,11 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { workflowLibrary } from "./shared/builder";
-import { agentToolsSettings, saveCatalog, watchCatalog, workflowRunAgentLabel } from "./shared/catalog";
+import { agentToolsSettings, catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, workflowRunAgentLabel } from "./shared/catalog";
 import { integrationSettings, tokenStatus } from "./shared/integrations";
-import { executeStep, read, resume, start, stop, type RunInput } from "./shared/workflow";
+import { approvePush, executeStep, read, resume, start, stop, type RunInput } from "./shared/workflow";
 import { createCatalogStore } from "./server/catalog";
 import { workflowTools } from "./server/agent-tools";
-import { forgeToken } from "./server/forge";
+import { forgeHasCredentials } from "./server/forge";
 import { createWorkflowRuns } from "./server/runs";
 
 export default function contribute(server: PluginServerContext) {
@@ -40,6 +40,9 @@ export default function contribute(server: PluginServerContext) {
   });
 
   server.handle(saveCatalog, ({ revision, values }) => catalog.update(revision, () => values));
+  server.handle(catalogVersions, async ({ workflowId }) => ({ versions: await catalog.versions(workflowId) }));
+  server.handle(restoreCatalogVersion, ({ revision, version, workflowId }) =>
+    catalog.restore(revision, version, workflowId));
   server.handle(watchCatalog, async (_, { push, signal }) => {
     let updated = false;
     const unsubscribe = catalog.subscribe(snapshot => {
@@ -57,15 +60,16 @@ export default function contribute(server: PluginServerContext) {
   server.handle(read, ({ runId }) => runs.read(runId));
   server.handle(stop, ({ runId }) => runs.stop(runId));
   server.handle(resume, ({ runId }, context) => resumeRun(runId, context));
+  server.handle(approvePush, ({ runId, gateId }) => runs.approvePush(runId, gateId));
   server.handle(executeStep, async (input, context) => {
     const saved = await catalog.read();
     return runs.executeStep(input, saved.values, context);
   });
   server.handle(tokenStatus, async () => {
     const [github, gitlab] = await Promise.all([
-      forgeToken("github", "github.com"), forgeToken("gitlab", process.env.GITLAB_HOST ?? "gitlab.com"),
+      forgeHasCredentials("github"), forgeHasCredentials("gitlab"),
     ]);
-    return { github: Boolean(github), gitlab: Boolean(gitlab) };
+    return { github, gitlab };
   });
   server.handle(start, startRun);
   return runs.dispose;

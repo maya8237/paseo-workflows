@@ -54,6 +54,7 @@ export const step = z.object({
   enabled: z.boolean(),
   agentId: id.nullable(),
   targetWorkflowId: id.nullable().optional(),
+  routes: z.object({ github: id.nullable().optional(), gitlab: id.nullable().optional(), fallback: id.nullable().optional() }).optional(),
   before: z.array(id).max(20),
   after: z.array(id).max(20),
   commands: z.array(command).max(20),
@@ -65,6 +66,8 @@ export const workflow = named.extend({
   enabled: z.boolean(),
   hidden: z.boolean().optional(),
   updateDescription: z.boolean().optional(),
+  requirePushApproval: z.boolean().optional(),
+  autoRoute: z.boolean().optional(),
   rounds: z.number().int().min(1).max(100),
   steps: z.array(step).max(stages.length),
 });
@@ -110,15 +113,27 @@ const role: Partial<Record<Stage, string>> = {
 };
 
 export function template(kind: Workflow["kind"], newId: string, name: string): Workflow {
-  return {
+  const shippedDefault = kind === "default" && newId === "default";
+  const result: Workflow = {
     id: newId, name, kind, enabled: true, rounds: 5,
-    steps: stageOrder[kind].filter(stage => stage !== "call").map(stage => ({
+    requirePushApproval: true,
+    ...(shippedDefault ? { autoRoute: true } : {}),
+    steps: stageOrder[kind].filter(stage => stage !== "call" &&
+      (!shippedDefault || (stage !== "mergeRequest" && stage !== "watch"))).map(stage => ({
       stage,
-      enabled: kind !== "default" ? stage !== "fix" : !["push", "mergeRequest", "watch"].includes(stage),
+      enabled: kind !== "default" || shippedDefault || !["push", "mergeRequest", "watch"].includes(stage),
       agentId: role[stage] ?? null,
       before: [], after: [], commands: [],
     })),
   };
+  if (shippedDefault) {
+    result.steps.push({
+      stage: "call", enabled: true, agentId: null, targetWorkflowId: null,
+      routes: { github: "github-pr-repair", gitlab: "gitlab-mr-repair" },
+      before: [], after: [], commands: [],
+    });
+  }
+  return result;
 }
 
 const catalogSchema = z.object({
@@ -126,7 +141,9 @@ const catalogSchema = z.object({
     template("default", "default", "Default"),
     template("gitlab", "gitlab-mr-repair", "GitLab MR Repair"),
     template("github", "github-pr-repair", "GitHub PR Repair"),
-  ]),
+  ]).transform(entries => entries.map(item => item.id === "default" && item.kind === "default" && item.autoRoute === undefined
+    && !item.steps.some(node => node.stage === "call" && (node.targetWorkflowId || Object.values(node.routes ?? {}).some(Boolean)))
+    ? { ...item, autoRoute: true } : item)),
   agents: z.array(agent).max(100).default(() => defaultAgents.map(item => ({ ...item, skills: [...item.skills] }))),
   skills: z.array(skill).max(100).default([]),
   hooks: z.array(hook).max(100).default([]),
@@ -138,7 +155,12 @@ export function workflowAvailable(workflow: Workflow, projectId?: string) {
   return !workflow.projectId || workflow.projectId === projectId;
 }
 
-export function workflowChain(catalog: Catalog, entry: Workflow) {
+export function callTargetId(step: Step | undefined, route?: "github" | "gitlab") {
+  if (!step?.enabled) return;
+  return (route && step.routes?.[route]) || step.routes?.fallback || step.targetWorkflowId;
+}
+
+export function workflowChain(catalog: Catalog, entry: Workflow, route?: "github" | "gitlab") {
   const workflows: Workflow[] = [];
   const visited = new Set<string>();
   let next: Workflow | undefined = entry;
@@ -148,8 +170,8 @@ export function workflowChain(catalog: Catalog, entry: Workflow) {
     }
     visited.add(next.id);
     workflows.push(next);
-    const call = workflowNodes(next).get("call");
-    next = call?.enabled ? catalog.workflows.find(item => item.id === call.targetWorkflowId) : undefined;
+    const targetId = callTargetId(workflowNodes(next).get("call"), route);
+    next = targetId ? catalog.workflows.find(item => item.id === targetId) : undefined;
   }
   return { workflows };
 }
@@ -185,14 +207,15 @@ export function catalogIssue(catalog: Catalog) {
     }
     for (const node of item.steps) {
       if (node.stage === "call") {
-        if (node.enabled && !node.targetWorkflowId) return `Choose a workflow for ${item.name} → Call workflow.`;
-        if (node.targetWorkflowId === item.id) return `${item.name} cannot call itself.`;
-        if (node.targetWorkflowId) {
-          const target = catalog.workflows.find(entry => entry.id === node.targetWorkflowId);
+        const targets = [...new Set([node.targetWorkflowId, ...Object.values(node.routes ?? {})].filter((id): id is string => Boolean(id)))];
+        if (node.enabled && !targets.length && !(item.kind === "default" && item.autoRoute)) {
+          return `Choose a workflow for ${item.name} → Call workflow.`;
+        }
+        if (targets.includes(item.id)) return `${item.name} cannot call itself.`;
+        for (const targetId of targets) {
+          const target = catalog.workflows.find(entry => entry.id === targetId);
           if (!target) return `${item.name} → Call workflow references a missing workflow.`;
-          if (!workflowAvailable(target, item.projectId)) {
-            return `${item.name} can only call global workflows or workflows for its own project.`;
-          }
+          if (!workflowAvailable(target, item.projectId)) return `${item.name} can only call global workflows or workflows for its own project.`;
         }
       }
       if (node.agentId && !catalog.agents.some(agent => agent.id === node.agentId)) {
@@ -225,6 +248,10 @@ export function catalogIssue(catalog: Catalog) {
   for (const item of catalog.workflows) {
     const { issue } = workflowChain(catalog, item);
     if (issue) return issue;
+    for (const route of ["github", "gitlab"] as const) {
+      const routed = workflowChain(catalog, item, route);
+      if (routed.issue) return routed.issue;
+    }
   }
 }
 

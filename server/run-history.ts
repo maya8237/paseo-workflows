@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { isActiveRun, runInput, status } from "../shared/workflow";
 
+const pushCheckpoint = z.object({
+  branch: z.string(), sha: z.string(), remoteHash: z.string(),
+  fixes: z.number().int().nonnegative().optional(), requiredJobs: z.array(z.string()).optional(),
+});
 const record = status.extend({
   continuation: z.object({
     input: runInput,
@@ -14,8 +18,11 @@ const record = status.extend({
     pendingAfter: z.number().int(),
     branch: z.string().optional(),
     tree: z.string().optional(),
-    push: z.object({ branch: z.string(), sha: z.string(), remoteHash: z.string() }).optional(),
+    push: pushCheckpoint.optional(),
+    pendingPush: pushCheckpoint.optional(),
     pushIndex: z.number().int().optional(),
+    providerRoute: z.enum(["github", "gitlab"]).optional(),
+    autoRemoteHash: z.string().optional(),
   }).optional(),
 });
 export type StoredRun = z.output<typeof record>;
@@ -35,6 +42,7 @@ export function createRunHistory(home = process.env.PASEO_HOME || join(homedir()
         const interruptedAt = Date.now();
         return entries.map(entry => isActiveRun(entry) ? {
           ...entry, phase: "cancelled" as const, finishedAt: interruptedAt, step: undefined,
+          approvalGateId: undefined, approvalCommit: undefined, approvalBranch: undefined,
           agents: entry.agents.map(agent => agent.phase === "running" || agent.phase === "permission"
             ? { ...agent, phase: "stopped" as const } : agent),
           canResume: Boolean(entry.continuation),

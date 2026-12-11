@@ -16,6 +16,7 @@ Choose **Workflows** in the Paseo sidebar to see active and recent runs across t
 ## Edit and run
 
 - **Editor** shows the connected steps. Select a step to change its agent, check commands, or before and after hooks. Add, remove, duplicate, rename, or disable workflows. Choose Default, GitHub PR Repair, or GitLab MR Repair when you add a workflow. In an existing library, add GitHub PR Repair from **New workflow → Add GitHub workflow**.
+- **Version history** in workflow settings lists earlier saved definitions and restores one workflow at a time. Restores check the current library revision and validate references before saving. History is available while the workflow exists; deleting a workflow removes it from the editor’s history list.
 - **Library** manages reusable agents, skills, and hooks. Choose **Agents → + Add agent** to pick a provider, one of its models, and an execution mode. Add agent instructions and skills, then assign the agent to a step in the editor. Replace or detach a reference before deleting its library entry.
 - Workflows are global on the host by default. Use **Workflow settings → Available in → Paseo project** to restrict a workflow to one project. Global workflows can run in any project or directory. A project workflow can call global workflows and workflows scoped to the same project.
 - **Save changes** writes the draft to Paseo host settings. Select **New run** to choose a project or enter an absolute directory path on the host. Git runs default to **New worktree** from the selected checkout’s current commit. Choose **Current checkout** to use an existing branch or worktree. Commit messages are generated automatically. You can override the PR or MR title in **Delivery options**.
@@ -45,6 +46,8 @@ In **Editor**, select the calling workflow, choose **Add step → Call workflow*
 
 For example, enable **Commit** and **Push** in Default, then add **Call workflow** and choose **GitHub PR Repair** or **GitLab MR Repair**. After Default pushes, the called workflow uses that commit to open or reuse the PR or MR and watch CI. Each successful repair creates its own commit and goes through review and push again when those steps are enabled.
 
+The shipped Default includes a **Switch by remote provider** on its Call workflow step. It routes GitHub remotes to GitHub PR Repair and GitLab remotes to GitLab MR Repair when that workflow is enabled and credentials are available. With no matching provider, Default stays local. Edit the GitHub, GitLab, and fallback targets in the call step to change this routing. Auto-routed pushes pause for an explicit **Approve push** action in Run activity. Stop cancels the pending push; resuming a cancelled run creates a new approval request for the checkpointed commit.
+
 ## Default workflow
 
 Set a task when starting a run and configure your lint, test, or build commands in **Run checks**. Plan, implement, check, review, and fix are individually editable. A blocked review or failed check sends feedback to the next round, up to the configured limit. **Final checks** reuses the check commands if it has no commands of its own. Steps with no commands are reported as skipped. The workflow commits only the verified tree when Commit is enabled. Enable Push and PR/MR creation as needed. Default selects GitHub for github.com remotes and GitLab for other configured remotes.
@@ -61,12 +64,12 @@ Use **Execute step** to try one If check from a saved workflow. Choose a Git che
 
 Start **GitHub PR Repair** or **GitLab MR Repair** on its own, or call it after a push from Default. For an existing PR or MR, choose **Current checkout** on its branch.
 
-Under **Plugin Settings → Paseo Workflows → Integrations**, turn GitHub or GitLab on or off for new runs on that host. Both start enabled. Disabled integrations block their dedicated workflows and any Default run that would deliver to that provider. Local-only Default runs still work. Use **Refresh credentials** to recheck what the host can detect after signing in or updating its token configuration.
+Under **Plugin Settings → Paseo Workflows → Integrations**, GitHub and GitLab are available when the Paseo host detects credentials. A newly available integration is on by default, and a saved Off preference is respected. Workflows that require an unavailable integration show a warning. Use **Refresh credentials** after signing in or updating the host token configuration.
 
 The same screen shows whether the daemon has credentials for each provider. Paseo Workflows uses the GitHub or GitLab CLI login on the host when standard token variables are unset. Token variables can be set in the environment of the process that launches the Paseo daemon. Restart the daemon after changing those variables. Git pushes use the host’s Git credentials.
 
 - **GitHub.com** checks `GH_TOKEN`, `GITHUB_TOKEN`, the saved `gh` login, then `GITHUB_PERSONAL_ACCESS_TOKEN`. A fine-grained token needs **Actions: Read** to watch jobs and **Pull requests: Read and write** to open a PR. **Checks: Read** lets repair agents receive check annotations along with failed step names, job links, and available log excerpts.
-- **GitLab** checks `GITLAB_TOKEN`, `OAUTH_TOKEN`, `GITLAB_ACCESS_TOKEN`, the saved `glab` login, then `GITLAB_PERSONAL_ACCESS_TOKEN`. Give the token access to CI and merge requests and use the `api` scope for MR creation. For a self-managed instance, sign in with `glab` on that hostname, or set `GITLAB_HOST` when using an environment token.
+- **GitLab** checks `GITLAB_TOKEN`, `OAUTH_TOKEN`, `GITLAB_ACCESS_TOKEN`, the saved `glab` login, then `GITLAB_PERSONAL_ACCESS_TOKEN`. Give the token access to CI and merge requests and use the `api` scope for MR creation. For a self-managed instance, set `GITLAB_HOST` to its hostname so Settings can detect that instance’s credentials.
 
 **Branch from default** creates a feature branch before committing, pushing, or opening a PR or MR from the default branch. **Code review** runs the configured Paseo reviewer before each push and each repair. Each push requires an explicit approval when review is enabled.
 

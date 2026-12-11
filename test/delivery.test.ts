@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -195,6 +196,57 @@ test("the main workflow pushes before the PR workflow opens the PR and repairs s
   assert.equal(updates.length, 2);
 });
 
+test("a push approval gate holds the commit locally until explicit approval", async t => {
+  const { cwd, g, remote } = await checkout(t, "git@github.com:team/approval.git");
+  t.mock.method(globalThis, "fetch", async () => Response.json({ default_branch: "main" }));
+  let approve!: () => void;
+  let reached!: () => void;
+  const waiting = new Promise<void>(resolve => { reached = resolve; });
+  const pending = runDelivery(cwd, "default", {
+    title: "Approval test", commitMessage: "Approval test", remote: "origin", jobs: [], waitMinutes: 1,
+    commit: true, push: true, mergeRequest: false, updateDescription: true, branchFromDefault: true,
+    watch: false, repair: false, review: false, maxFixes: 1, requirePushApproval: true,
+  }, {
+    signal, log() {}, urls() {}, updateJobs() {}, agent: async () => "APPROVE",
+    approvePush: async () => {
+      reached();
+      await new Promise<void>(resolve => { approve = resolve; });
+    },
+  });
+  await waiting;
+  assert.equal(await git(remote, signal, "for-each-ref", "--format=%(refname)", "refs/heads/paseo"), "");
+  approve();
+  await pending;
+  assert.match(await git(remote, signal, "for-each-ref", "--format=%(refname)", "refs/heads/paseo"), /refs\/heads\/paseo\/github-/);
+  assert.equal(await g("status", "--porcelain=v1"), "");
+});
+
+test("resume retries the exact pending repair push instead of the earlier pushed SHA", async t => {
+  const { cwd, g, remote } = await checkout(t, "git@gitlab.com:team/pending-repair.git");
+  await g("switch", "-c", "paseo/gitlab-repair");
+  await g("push", "origin", "HEAD");
+  const earlier = await g("rev-parse", "HEAD");
+  await writeFile(join(cwd, "source.txt"), "repaired");
+  await g("add", "source.txt");
+  await g("commit", "-m", "Repair CI");
+  const repaired = await g("rev-parse", "HEAD");
+  const remoteUrl = await g("remote", "get-url", "--push", "--all", "origin");
+  const remoteHash = createHash("sha256").update(remoteUrl).digest("hex");
+  const pushed = { branch: "paseo/gitlab-repair", sha: earlier, remoteHash, fixes: 0, requiredJobs: ["build"] };
+  const pendingPush = { ...pushed, sha: repaired, fixes: 1 };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ default_branch: "main" }));
+  const result = await runDelivery(cwd, "gitlab", {
+    title: "Pending repair", commitMessage: "Pending repair", remote: "origin", jobs: ["build"], waitMinutes: 1,
+    commit: true, push: true, mergeRequest: false, branchFromDefault: false,
+    watch: false, repair: false, review: false, maxFixes: 2, requirePushApproval: true,
+  }, {
+    signal, log() {}, urls() {}, updateJobs() {}, agent: async () => "APPROVE", pushed, pendingPush,
+    remoteHash, approvePush: async sha => assert.equal(sha, repaired),
+  });
+  assert.equal(result.pushed?.sha, repaired);
+  assert.equal(await git(remote, signal, "rev-parse", "refs/heads/paseo/gitlab-repair"), repaired);
+});
+
 test("an existing GitLab MR receives only pushed changes and can opt out of updates", async t => {
   const { cwd, remote, g } = await checkout(t, "git@gitlab.com:team/project.git");
   delete process.env.GITLAB_TOKEN;
@@ -255,7 +307,7 @@ test("delivery templates validate and GitLab picks the latest retry for a select
   const catalog = workflowLibrary.schema.parse({});
   assert.equal(catalogIssue(catalog), undefined);
   const github = catalog.workflows.find(workflow => workflow.kind === "github")!;
-  assert.equal(workflowNodes(github).enabled("fix"), false);
+  assert.equal(workflowNodes(github).enabled("fix"), true);
   assert.equal(assessJobs([
     { id: 1, name: "build", status: "failed", web_url: "" },
     { id: 2, name: "lint", status: "failed", web_url: "" },
@@ -268,8 +320,7 @@ test("a hidden workflow stays callable and saved workflows can omit visibility",
   const [parent, child] = catalog.workflows;
   assert.equal(parent.hidden, undefined);
   child.hidden = true;
-  parent.steps.push({ stage: "call", enabled: true, agentId: null, targetWorkflowId: child.id,
-    before: [], after: [], commands: [] });
+  Object.assign(workflowNodes(parent).get("call")!, { enabled: true, targetWorkflowId: child.id });
   const saved = workflowLibrary.schema.parse(catalog);
   assert.equal(saved.workflows[1].hidden, true);
   assert.deepEqual(workflowChain(saved, saved.workflows[0]).workflows.map(workflow => workflow.id), [parent.id, child.id]);
@@ -283,7 +334,8 @@ test("project workflows can call global workflows or workflows in the same proje
   assert.equal(workflowAvailable(project), false);
   assert.equal(workflowAvailable(project, "other"), false);
   assert.equal(workflowAvailable(project, "design"), true);
-  global.steps.push({ stage: "call", enabled: true, agentId: null, targetWorkflowId: project.id, before: [], after: [], commands: [] });
+  Object.assign(workflowNodes(global).get("call")!, { enabled: true, targetWorkflowId: project.id });
+  workflowNodes(global).get("push")!.enabled = false;
   assert.match(catalogIssue(catalog) ?? "", /its own project/);
   global.projectId = "design";
   assert.equal(catalogIssue(catalog), undefined);
@@ -298,6 +350,8 @@ test("integration switches block dedicated, chained, and inferred delivery while
   t.mock.method(globalThis, "fetch", () => assert.fail("A blocked or local-only run made an API request."));
   const catalog = workflowLibrary.schema.parse({});
   const workflow = catalog.workflows[0];
+  workflow.autoRoute = false;
+  workflowNodes(workflow).get("call")!.routes = undefined;
   for (const step of workflow.steps) step.enabled = step.stage === "commit" || step.stage === "push";
   const input = runInput.parse({
     target: { kind: "directory", path: cwd }, checkoutMode: "current", workflowId: workflow.id,
@@ -315,8 +369,7 @@ test("integration switches block dedicated, chained, and inferred delivery while
   await assert.rejects(runs.start(input, catalog, context, githubOff), /GitHub integration is off/);
   await assert.rejects(runDelivery(cwd, "default", options, { signal, integrations: githubOff, log: () => {},
     urls: () => {}, agent: async () => assert.fail("A blocked run launched an agent.") }), /GitHub integration is off/);
-  workflow.steps.push({ stage: "call", enabled: true, agentId: null, targetWorkflowId: "gitlab-mr-repair",
-    before: [], after: [], commands: [] });
+  Object.assign(workflowNodes(workflow).get("call")!, { enabled: true, targetWorkflowId: "gitlab-mr-repair" });
   await assert.rejects(runs.start(input, catalog, context, gitlabOff), /GitLab integration is off/);
   assert.equal(await g("rev-parse", "HEAD"), base);
   assert.equal((await runs.read()).runs.length, 0);

@@ -3,17 +3,19 @@ import { mkdtemp, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { stageLabel, workflowAgents, workflowAvailable, workflowChain, workflowLaunchIssue, workflowNodes, type Catalog } from "../shared/builder";
-import { defaultIntegrations, integrationIssue, type Integrations } from "../shared/integrations";
+import { callTargetId, stageLabel, workflowAgents, workflowAvailable, workflowChain, workflowLaunchIssue, workflowNodes, type Catalog } from "../shared/builder";
+import { defaultIntegrations, integrationIssue, type Forge, type Integrations } from "../shared/integrations";
 import { isActiveRun, isPausedRun, status, type DeliveryOptions, type ExecuteStepInput, type RunEvent, type RunFeed, type RunInput } from "../shared/workflow";
 import { runDefault } from "./isolated-runner";
 import { commandsFor, stepsFor } from "./steps";
 import { deliveryForge, deliveryRemote, needsDeliveryRemote, runDelivery, validateDelivery } from "./delivery";
+import { remoteProject, forgeHasCredentials } from "./forge";
 import { git, repositoryRoot } from "./git";
 import { runWorkflowAgent } from "./agents";
 import { createRunHistory, retainedRuns, type StoredRun } from "./run-history";
 
 type Paseo = PluginHandlerContext["paseo"];
+const fingerprint = (remote: string) => createHash("sha256").update(remote).digest("hex");
 
 async function resolveTarget(input: RunInput["target"], paseo: Paseo) {
   let projectId: string | undefined;
@@ -51,6 +53,7 @@ async function resolveTarget(input: RunInput["target"], paseo: Paseo) {
 export function createWorkflowRuns(history = createRunHistory()) {
   const runs = new Map<string, StoredRun>();
   const controllers = new Map<string, AbortController>();
+  const approvals = new Map<string, { gateId: string; resolve: () => void }>();
   const stepExecutions = new AbortController();
   const tasks = new Set<Promise<void>>();
   const checkouts = new Set<string>();
@@ -126,11 +129,55 @@ export function createWorkflowRuns(history = createRunHistory()) {
   async function start(input: RunInput, catalog: Catalog, { paseo }: PluginHandlerContext,
     integrations: Integrations = defaultIntegrations, previous?: StoredRun) {
     await ready;
-    const workflow = catalog.workflows.find(entry => entry.id === input.workflowId);
+    let workflow = catalog.workflows.find(entry => entry.id === input.workflowId);
     if (!workflow?.enabled) throw new Error("Choose an enabled workflow from the library.");
     const { target: destination, projectId, workspace } = await resolveTarget(input.target, paseo);
     if (!workflowAvailable(workflow, projectId)) throw new Error("This workflow is available only in its Paseo project.");
-    const chain = workflowChain(catalog, workflow);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const gitRoot = await repositoryRoot(destination.directory, signal);
+    const root = gitRoot ? await realpath(gitRoot) : destination.directory;
+    const automatic = workflow.kind === "default" && workflow.autoRoute;
+    const possibleWorkflows = automatic
+      ? [...workflowChain(catalog, workflow, "github").workflows, ...workflowChain(catalog, workflow, "gitlab").workflows,
+        ...catalog.workflows.filter(item => item.kind === "github" || item.kind === "gitlab")]
+      : [undefined, "github", "gitlab"].flatMap(route =>
+        workflowChain(catalog, workflow!, route as Forge | undefined).workflows);
+    const hasSwitch = possibleWorkflows.some(item => workflowNodes(item).get("call")?.routes);
+    let providerRoute = previous?.continuation?.providerRoute;
+    let autoRemoteHash = previous?.continuation?.autoRemoteHash;
+    let remote: string | undefined;
+    const selectedRemote = async () => remote ??= await deliveryRemote(root, signal, input.remote);
+    if ((hasSwitch || automatic) && gitRoot && !previous) {
+      const project = await selectedRemote().then(value => remoteProject(value)).catch(() => undefined);
+      if (project) {
+        const provider = project.host === "github.com" ? "github" : "gitlab";
+        const nodes = workflowNodes(workflow);
+        const switchStep = nodes.get("call");
+        const targetId = callTargetId(switchStep, provider);
+        const target = catalog.workflows.find(item => item.id === targetId && item.kind === provider) ??
+          (automatic ? catalog.workflows.find(item => item.kind === provider && item.enabled && workflowAvailable(item, projectId)) : undefined);
+        if (!automatic || (nodes.enabled("push") && target?.enabled && target.kind === provider &&
+          integrations[provider] && await forgeHasCredentials(provider, project.host, signal))) {
+          providerRoute = provider;
+          autoRemoteHash = fingerprint(remote!);
+          if (automatic && target && !targetId) {
+            workflow = { ...workflow, steps: workflow.steps.map(node => node.stage === "call"
+              ? { ...node, routes: { ...node.routes, [provider]: target.id } } : node) };
+          }
+        }
+      }
+    }
+    if (automatic && !providerRoute) {
+      const fallbackId = callTargetId(workflowNodes(workflow).get("call"));
+      const localFallback = catalog.workflows.some(item => item.id === fallbackId && item.kind === "default" && item.enabled);
+      workflow = { ...workflow, steps: workflow.steps.map(node => {
+        const skip = ["branch", "push", "mergeRequest", "watch"].includes(node.stage)
+          || (!gitRoot && node.stage === "commit") || (!localFallback && node.stage === "call");
+        return skip ? { ...node, enabled: false } : node;
+      }) };
+    }
+    const chain = workflowChain(catalog, workflow, providerRoute);
     const issue = chain.issue ?? workflowLaunchIssue(chain.workflows);
     if (issue) throw new Error(issue);
     for (const item of chain.workflows) {
@@ -139,7 +186,7 @@ export function createWorkflowRuns(history = createRunHistory()) {
     }
     const overrides = new Map((input.agentOverrides ?? []).map(config => [config.id, config]));
     if (overrides.size !== (input.agentOverrides?.length ?? 0)) throw new Error("Each agent can have one run override.");
-    const usedAgents = workflowAgents(catalog, chain.workflows);
+    const usedAgents = workflowAgents(catalog, possibleWorkflows);
     for (const config of overrides.values()) {
       if (!usedAgents.some(agent => agent.id === config.id)) throw new Error("An override refers to an agent outside this run.");
       if (config.skills.some(id => !catalog.skills.some(skill => skill.id === id))) {
@@ -164,37 +211,38 @@ export function createWorkflowRuns(history = createRunHistory()) {
     const title = needsTask ? input.objective.split("\n")[0].trim().slice(0, 250) : workflow.name;
     const finalPush = chain.workflows.findLastIndex(item => workflowNodes(item).enabled("push"));
     const execution = chain.workflows.map((item, index) => {
-      const { get, enabled: on } = workflowNodes(item);
-      const call = on("call") ? get("call") : undefined;
-      const target = call && catalog.workflows.find(candidate => candidate.id === call.targetWorkflowId);
+      const { enabled: on } = workflowNodes(item);
+      const target = chain.workflows[index + 1];
       const publishFromCurrent = item.kind === "default" && input.checkoutMode === "current" && on("commit") && index <= finalPush;
       const options: DeliveryOptions = {
         remote: input.remote, jobs: input.jobs, waitMinutes: input.waitMinutes,
         title: input.title || title, commitMessage: title.slice(0, 100),
         commit: on("commit"), push: on("push"), mergeRequest: on("mergeRequest"),
         updateDescription: item.updateDescription,
+        requirePushApproval: item.requirePushApproval ?? false,
         branchFromDefault: on("branch") || publishFromCurrent,
         watch: on("watch"),
         repair: item.kind !== "default" && on("fix"), review: on("review"),
         maxFixes: item.rounds,
       };
       const delivery = options.commit || options.push || options.mergeRequest || options.watch;
-      if (delivery || (item.kind !== "default" && !call)) validateDelivery(options);
-      if (call && !target) throw new Error(`Choose a workflow for ${item.name} → Call workflow.`);
+      if (delivery || (item.kind !== "default" && !target)) validateDelivery(options);
       return { workflow: item, target, options, delivery };
     });
-    const controller = new AbortController();
-    const { signal } = controller;
-    const gitRoot = await repositoryRoot(destination.directory, signal);
-    const root = gitRoot ? await realpath(gitRoot) : destination.directory;
     if (!gitRoot && execution.some(item => item.delivery || item.workflow.kind !== "default")) {
       throw new Error("Git delivery and CI workflows require a Git checkout. Choose a Git directory or turn off delivery steps.");
     }
-    if (gitRoot && (!integrations.github || !integrations.gitlab)
-      && execution.some(item => item.workflow.kind === "default" && item.delivery && needsDeliveryRemote(item.options))) {
-      const remote = await deliveryRemote(root, signal, input.remote);
-      const disabled = integrationIssue(deliveryForge("default", remote), integrations);
-      if (disabled) throw new Error(disabled);
+    const remoteSteps = execution.filter(item => item.delivery && needsDeliveryRemote(item.options));
+    if (remoteSteps.length) {
+      const url = await selectedRemote();
+      const { host } = remoteProject(url);
+      if (autoRemoteHash && fingerprint(url) !== autoRemoteHash) throw new Error("The Git remote changed since this run was routed.");
+      const providers = new Set(remoteSteps.map(item => deliveryForge(item.workflow.kind, url)));
+      for (const provider of providers) {
+        const reason = integrationIssue(provider, integrations) ?? integrationIssue(provider, integrations,
+          { [provider]: await forgeHasCredentials(provider, host, signal) });
+        if (reason) throw new Error(reason);
+      }
     }
     const reuse = previous?.checkout ? await realpath(previous.checkout).catch(() => undefined) : undefined;
     if (previous?.checkout && !reuse) throw new Error("The original checkout for this run is missing.");
@@ -222,6 +270,7 @@ export function createWorkflowRuns(history = createRunHistory()) {
     const mode = gitRoot ? input.checkoutMode : "current";
     const continuation = previous?.continuation ?? {
       input, definition, index: 0, phase: "workflow" as const, pendingAfter: execution.length - 2,
+      providerRoute, autoRemoteHash,
     };
     const run: StoredRun = previous ?? {
       id, phase: "running", workflowId: workflow.id, workflowName: workflow.name, messages: [], agents: [], events: [], jobs: [],
@@ -341,6 +390,7 @@ export function createWorkflowRuns(history = createRunHistory()) {
               signal, log, urls(kind, url) { run[kind] = url; },
               updateJobs(jobs) { run.jobs = jobs.slice(0, 200); },
               agent: steps.agent, before: steps.before, after: steps.after, deliveryTree: continuation.tree, integrations,
+              remoteHash: autoRemoteHash, pendingPush: continuation.pendingPush,
               pushed: continuation.pushIndex === index || (index > 0 && current.kind !== "default") ? continuation.push : undefined,
               async onBranch(branch) {
                 continuation.branch = branch;
@@ -350,7 +400,41 @@ export function createWorkflowRuns(history = createRunHistory()) {
                 continuation.push = commit;
                 continuation.pushIndex = index;
                 continuation.tree = tree;
+                delete continuation.pendingPush;
                 await checkpoint();
+              },
+              async onPendingPush(commit) {
+                continuation.pendingPush = commit;
+                await checkpoint();
+              },
+              async approvePush(sha) {
+                const gateId = randomUUID();
+                run.approvalGateId = gateId;
+                run.approvalCommit = sha;
+                run.approvalBranch = continuation.branch;
+                run.phase = "approval";
+                run.step = "Awaiting push approval";
+                log(`Waiting for explicit approval to push ${sha.slice(0, 12)}.`);
+                event("milestone", `Push approval required for ${sha.slice(0, 12)}`, current.name);
+                let finish!: () => void;
+                let fail!: (error: Error) => void;
+                const waiting = new Promise<void>((resolve, reject) => { finish = resolve; fail = reject; });
+                const abort = () => fail(new Error("Push approval was cancelled."));
+                signal.addEventListener("abort", abort, { once: true });
+                approvals.set(id, { gateId, resolve: finish });
+                if (signal.aborted) abort();
+                try {
+                  await Promise.all([checkpoint(), waiting]);
+                } finally {
+                  signal.removeEventListener("abort", abort);
+                  approvals.delete(id);
+                  delete run.approvalGateId;
+                  delete run.approvalCommit;
+                  delete run.approvalBranch;
+                }
+                signal.throwIfAborted();
+                run.phase = "running";
+                run.step = stageLabel("push", current.kind);
               },
             });
             continuation.tree = result.deliveryTree;
@@ -412,6 +496,17 @@ export function createWorkflowRuns(history = createRunHistory()) {
     return start(run.continuation.input, catalog, context, integrations, run);
   }
 
+  function approvePush(runId: string, gateId: string) {
+    const run = runs.get(runId);
+    const gate = approvals.get(runId);
+    if (!run || run.phase !== "approval" || !gate || gate.gateId !== gateId || run.approvalGateId !== gateId) {
+      throw new Error("This run is no longer waiting for that push approval.");
+    }
+    approvals.delete(runId);
+    gate.resolve();
+    return status.parse(run);
+  }
+
   return {
     async read(runId?: string): Promise<RunFeed> {
       await ready;
@@ -428,6 +523,7 @@ export function createWorkflowRuns(history = createRunHistory()) {
     start,
     stop,
     resume,
+    approvePush,
     executeStep,
     async dispose() {
       disposed = true;
