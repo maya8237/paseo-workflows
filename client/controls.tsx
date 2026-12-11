@@ -4,14 +4,14 @@ import { Platform, Pressable, Switch, Text, TextInput, View } from "react-native
 
 import { useWorkflowTheme } from "./theme";
 
-export function Action({ label, onPress, active, primary, disabled, icon, quiet, danger }: {
+export function Action({ label, accessibilityLabel, onPress, active, primary, disabled, icon, quiet, danger }: {
   label: string; onPress: () => void; active?: boolean; primary?: boolean; disabled?: boolean;
-  icon?: string; quiet?: boolean; danger?: boolean;
+  accessibilityLabel?: string; icon?: string; quiet?: boolean; danger?: boolean;
 }) {
   const { colors, focus } = useWorkflowTheme();
   const color = primary ? colors.onPrimary : danger ? colors.danger : active ? colors.accentText : colors.text;
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: active, disabled }}
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected: active, disabled }}
       disabled={disabled} onPress={onPress}
       style={({ pressed }) => [focus, {
         borderRadius: 8, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 7, minHeight: 34,

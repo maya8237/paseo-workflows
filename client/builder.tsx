@@ -20,6 +20,14 @@ export function makeId(items: { id: string }[], prefix: string) {
   return `${prefix}-${suffix}`;
 }
 
+export function makeWorkflow(catalog: Catalog, kind: Workflow["kind"], name: string, source?: Workflow): Workflow {
+  const id = makeId(catalog.workflows, "workflow");
+  const workflow = source ? { ...source, id, name, hidden: false } : template(kind, id, name);
+  const steps = workflow.steps.map(node => node.agentId && !catalog.agents.some(agent => agent.id === node.agentId)
+    ? { ...node, agentId: null, enabled: false } : node);
+  return { ...workflow, steps };
+}
+
 const addOrRemove = (ids: string[], id: string) => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 const commandDefaults = (): Command => ({ executable: "", args: [], timeoutSeconds: 120 });
 const replace = <T extends { id: string }>(items: T[], next: T): T[] =>

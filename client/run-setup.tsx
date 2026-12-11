@@ -5,9 +5,10 @@ import { workflowAgents, workflowAvailable, workflowChain, workflowLaunchIssue, 
 import { integrationIssue, integrationSettings } from "../shared/integrations";
 import { runInput, start, type RunInput, type Status } from "../shared/workflow";
 import { AgentOverrides } from "./run-agents";
-import { Action, Choices, Field, Section } from "./controls";
+import { Action, Field, Section } from "./controls";
 import { ProjectChoices, useSelectedProject } from "./projects";
 import { useWorkflowTheme } from "./theme";
+import { WorkflowPicker } from "./workflow-picker";
 
 export type WorkspaceTarget = { id: string; projectId: string; directory: string; name: string };
 
@@ -108,9 +109,7 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
       </>}
     </Section>
     <Section title="Workflow">
-      <Choices items={picker.map(item => ({
-        id: item.id, name: item.enabled ? item.name : `${item.name} (off)`,
-      }))} selected={workflow ? [workflow.id] : []} change={select} empty="No workflows are available at this location." />
+      <WorkflowPicker workflows={picker} selected={workflow} choose={select} empty="No workflows are available at this location." />
       {hiddenCount > 0 && <View style={styles.row}><Action label={showHidden ? "Show visible only" : `Show hidden (${hiddenCount})`}
         icon={showHidden ? "EyeOff" : "Eye"} quiet onPress={() => setShowHidden(value => !value)} /></View>}
       {chain.length > 1 && <Text style={styles.muted}>{chain.map(item => item.name).join(" → ")}</Text>}

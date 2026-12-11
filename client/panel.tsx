@@ -2,14 +2,15 @@ import { useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useRpc, useSubscription, useWorkspace, type PluginHostNavigationActions, type PluginHostProps } from "@getpaseo/plugin/client";
-import { catalogIssue, template, type Catalog, type Workflow } from "../shared/builder";
+import { catalogIssue, type Catalog, type Workflow } from "../shared/builder";
 import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
-import { FlowEditor, Library, makeId } from "./builder";
+import { FlowEditor, Library, makeWorkflow } from "./builder";
 import { Action, Section } from "./controls";
 import { Runs } from "./runs";
 import { RunSetup, type WorkspaceTarget } from "./run-setup";
 import { useSelectedProject } from "./projects";
 import { useWorkflowTheme } from "./theme";
+import { WorkflowPicker } from "./workflow-picker";
 
 type Tab = "Runs" | "Editor" | "Library";
 const tabs = { Runs: "List", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
@@ -62,13 +63,9 @@ function Workbench({ workspace, hostId, openAgent }: {
   };
   const add = (kind: Workflow["kind"], source?: Workflow) => {
     if (!library) return;
-    const id = makeId(library.workflows, "workflow");
-    const workflow = source ? { ...source, id, hidden: false, name: `${source.name.slice(0, 85)} copy` }
-      : template(kind, id, templateNames[kind]);
-    const steps = workflow.steps.map(node => node.agentId && !library.agents.some(agent => agent.id === node.agentId)
-      ? { ...node, agentId: null, enabled: false } : node);
-    edit({ ...library, workflows: [...library.workflows, { ...workflow, steps }] });
-    select(id);
+    const workflow = makeWorkflow(library, kind, source ? `${source.name.slice(0, 85)} copy` : templateNames[kind], source);
+    edit({ ...library, workflows: [...library.workflows, workflow] });
+    select(workflow.id);
     setAdding(false);
   };
   const save = async () => {
@@ -110,7 +107,7 @@ function Workbench({ workspace, hostId, openAgent }: {
           <Text accessibilityRole="header" style={styles.title}>Workflows</Text>
         </View>
         <View style={styles.row}>
-          {draft && <Text style={styles.muted}>Unsaved changes</Text>}
+          {draft && <Text style={styles.muted}>Unsaved library edits</Text>}
           {draft && <>
             <Action label="Discard edits" quiet disabled={savingDraft} onPress={() => { setDraft(null); setError(""); }} />
             <Action label={savingDraft ? "Saving…" : "Save changes"} icon="Save" primary
@@ -135,14 +132,12 @@ function Workbench({ workspace, hostId, openAgent }: {
         {connectionError && <Action label="Reload library" onPress={() => reloadLibrary(previous => previous + 1)} />}
       </Section>}
       {tab === "Editor" && library && <>
-        <View style={[styles.row, { justifyContent: "space-between" }]}>
-          <View style={styles.row}>
-            {picker.map(item => <Action key={item.id} label={item.name}
-              icon={item.hidden ? "EyeOff" : item.projectId ? "FolderGit2" : "Globe"}
-              active={item.id === selectedWorkflow?.id} onPress={() => select(item.id)} />)}
-            {hiddenCount > 0 && <Action label={showHidden ? "Show visible only" : `Show hidden (${hiddenCount})`}
-              icon={showHidden ? "EyeOff" : "Eye"} quiet onPress={() => setShowHidden(value => !value)} />}
-          </View>
+        <View style={[styles.row, { alignItems: "flex-start" }]}>
+          {picker.length > 0 && <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0 }}>
+            <WorkflowPicker workflows={picker} selected={selectedWorkflow} choose={select} empty="No visible workflows." />
+          </View>}
+          {hiddenCount > 0 && <Action label={showHidden ? "Show visible only" : `Show hidden (${hiddenCount})`}
+            icon={showHidden ? "EyeOff" : "Eye"} quiet onPress={() => setShowHidden(value => !value)} />}
           <Action label="New workflow" icon="Plus" active={adding} onPress={() => setAdding(value => !value)} />
         </View>
         {adding && <View style={[styles.row, { alignSelf: "flex-end" }]}>

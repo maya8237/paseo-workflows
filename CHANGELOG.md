@@ -16,6 +16,7 @@
 - Added `GITHUB_PERSONAL_ACCESS_TOKEN` and `GITLAB_PERSONAL_ACCESS_TOKEN` as API token fallbacks.
 - Reused Paseo's standard GitHub and GitLab CLI credentials before checking personal access token aliases.
 - Added resume for cancelled runs with a saved checkpoint and clearer Codex sign-in errors.
+- Added searchable workflow pickers, workflow creation and editing, and bulk visibility and deletion controls in Plugin Settings.
 
 ## 0.0.1
 
