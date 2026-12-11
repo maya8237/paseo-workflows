@@ -79,8 +79,8 @@ export function WorkflowSettings() {
       setSaving(false);
     }
   };
-  const setVisibility = (hidden: boolean) => void persist(workflows.map(item =>
-    selectionIds.has(item.id) ? { ...item, hidden } : item));
+  const setVisibility = (hidden: boolean, ids = selectionIds) => void persist(workflows.map(item =>
+    ids.has(item.id) ? { ...item, hidden } : item));
   const saveForm = () => {
     if (!form || !snapshot) return;
     const name = form.name.trim();
@@ -178,12 +178,12 @@ export function WorkflowSettings() {
                   ? selected.filter(id => id !== item.id) : [...selected, item.id])} />
               <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                 <Text style={[styles.body, { fontWeight: "600" }]} numberOfLines={1}>{item.name}</Text>
-                <Text style={styles.muted} numberOfLines={1}>{item.projectId ? "Project" : "Global"}{!item.enabled && " · Off"}</Text>
+                <Text style={styles.muted} numberOfLines={1}>{item.projectId ? "Project" : "Global"}
+                  {item.hidden && " · Hidden"}{!item.enabled && " · Off"}</Text>
               </View>
-              <View style={[styles.row, { flexWrap: "nowrap", gap: 4, minWidth: 56 }]}>
-                <Icon name={item.hidden ? "EyeOff" : "Eye"} size={13} color={colors.muted} />
-                <Text style={styles.muted}>{item.hidden ? "Hidden" : "Visible"}</Text>
-              </View>
+              <Action label={item.hidden ? "Unhide" : "Hide"} accessibilityLabel={`${item.hidden ? "Unhide" : "Hide"} ${item.name}`}
+                icon={item.hidden ? "Eye" : "EyeOff"} quiet disabled={saving}
+                onPress={() => setVisibility(!item.hidden, new Set([item.id]))} />
               <Action label="Edit" accessibilityLabel={`Edit ${item.name}`} icon="Pencil" quiet disabled={saving}
                 onPress={() => editWorkflow(item)} />
             </View>)}
