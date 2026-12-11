@@ -3,12 +3,13 @@ import { Pressable, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { stepIcons, WorkflowCanvas } from "./canvas";
 import {
-  agentStages, commandStages, stageLabel, template, workflowNodes,
+  agentStages, commandStages, stageLabel, template, workflowAvailable, workflowNodes,
   type Agent, type Catalog, type Command, type Hook, type Skill, type Stage, type Step, type Workflow,
 } from "../shared/builder";
 import { Action, Checklist, Choices, Field, Section, Toggle } from "./controls";
 import { useWorkflowTheme } from "./theme";
 import { AgentFields } from "./agent-fields";
+import { ProjectChoices } from "./projects";
 
 export function makeId(items: { id: string }[], prefix: string) {
   let suffix = 1;
@@ -36,13 +37,14 @@ function CommandFields({ item, edit }: { item: Command; edit: (next: Command) =>
   );
 }
 
-export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, wide }: {
+export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, wide, hostId }: {
   workflow: Workflow; catalog: Catalog; edit: (next: Workflow) => void; remove: () => void; copy: () => void;
-  activeStep?: string; wide: boolean;
+  activeStep?: string; wide: boolean; hostId: string;
 }) {
   const { colors, styles } = useWorkflowTheme();
   const [selected, select] = useState<Stage | null>(null);
   const [adding, setAdding] = useState(false);
+  const [projectScope, setProjectScope] = useState(Boolean(workflow.projectId));
   const nodes = workflowNodes(workflow);
   const step = selected ? nodes.get(selected) : undefined;
   const callers = catalog.workflows.filter(item => workflowNodes(item).get("call")?.targetWorkflowId === workflow.id);
@@ -85,7 +87,7 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
           selected={step?.stage} activeStep={activeStep} open={select} />
         <View style={[styles.row, { justifyContent: "space-between", paddingHorizontal: 15, paddingVertical: 10,
           borderTopWidth: 1, borderColor: colors.border }]}>
-          <Text style={styles.muted}>{workflow.kind === "default" ? "Isolated checkout" : "Current checkout"}</Text>
+          <Text style={styles.muted}>{workflow.kind === "default" ? "Task workflow" : workflow.kind === "github" ? "GitHub delivery" : "GitLab delivery"}</Text>
           <Text style={styles.muted}>{nodes.ordered.filter(node => node.enabled).length} / {nodes.ordered.length} steps enabled</Text>
         </View>
       </View>
@@ -102,7 +104,9 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
             <Toggle label="Step enabled" value={step.enabled} edit={enabled => updateStep({ ...step, enabled })} />
             {step.stage === "call" && <>
               <Text style={styles.muted}>Workflow to call after this one succeeds</Text>
-              <Choices items={catalog.workflows.filter(item => item.id !== workflow.id).map(item => ({
+              {callTarget && callTarget.kind !== "default" && !nodes.enabled("push") &&
+                <Text style={styles.muted}>Enable Push here if this is the first workflow in the run.</Text>}
+              <Choices items={catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId)).map(item => ({
                 id: item.id, name: item.enabled ? item.name : `${item.name} (off)`,
               }))} selected={step.targetWorkflowId ? [step.targetWorkflowId] : []}
                 empty="Create another workflow to use this step."
@@ -148,10 +152,32 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
         ) : (
           <Section title="Workflow settings">
             <Field label="Name" value={workflow.name} edit={name => edit({ ...workflow, name })} />
+            <View style={styles.stack}>
+              <Text style={styles.body}>Available in</Text>
+              <View style={styles.row}>
+                <Action label="Global" icon="Globe" active={!projectScope}
+                  onPress={() => {
+                    setProjectScope(false);
+                    if (!workflow.projectId) return;
+                    const next = { ...workflow };
+                    delete next.projectId;
+                    edit(next);
+                  }} />
+                <Action label="Paseo project" icon="FolderGit2" active={projectScope} onPress={() => setProjectScope(true)} />
+              </View>
+              {projectScope && <>
+                {!workflow.projectId && <Text style={styles.muted}>Choose a project to limit where this workflow can run.</Text>}
+                <ProjectChoices hostId={hostId} value={workflow.projectId}
+                  choose={projectId => edit({ ...workflow, projectId })} />
+              </>}
+            </View>
             <Toggle label="Workflow enabled" value={workflow.enabled} edit={enabled => edit({ ...workflow, enabled })} />
             <Toggle label="Hide from workflow picker" value={workflow.hidden ?? false}
               edit={hidden => edit({ ...workflow, hidden })} />
             <Text style={styles.muted}>Other workflows can still call this workflow.</Text>
+            {(nodes.enabled("mergeRequest") || nodes.enabled("watch")) &&
+              <Toggle label={workflow.kind === "gitlab" ? "Update MR description" : workflow.kind === "github" ? "Update PR description" : "Update PR or MR description"}
+                value={workflow.updateDescription ?? true} edit={updateDescription => edit({ ...workflow, updateDescription })} />}
             <Field label={workflow.kind === "default" ? "Maximum verification rounds" : "Maximum CI repairs"}
               value={workflow.rounds ? String(workflow.rounds) : ""}
               edit={value => edit({ ...workflow, rounds: Number(value) })} numeric />

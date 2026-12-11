@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { readLogTail, remoteProject, type CheckWatch, type FailedCheck } from "./forge";
+import { jobPhase, readLogTail, remoteProject, type CheckWatch, type FailedCheck } from "./forge";
+import { refreshManagedDescription } from "./change-description";
 
 type Query = Record<string, string>;
 type PullRequest = { number: number; html_url: string };
@@ -47,11 +48,11 @@ export class GitHub {
     this.token = token;
   }
 
-  private request(path: string, query: Query, body?: object, redirect: RequestRedirect = "error") {
+  private request(path: string, query: Query, body?: object, redirect: RequestRedirect = "error", method = body ? "POST" : "GET") {
     const url = new URL(this.base + path);
     url.search = new URLSearchParams(query).toString();
     return fetch(url, {
-      method: body ? "POST" : "GET",
+      method,
       body: body ? JSON.stringify(body) : undefined,
       headers: {
         Accept: "application/vnd.github+json",
@@ -64,11 +65,11 @@ export class GitHub {
     });
   }
 
-  private async json<T>(path: string, query: Query = {}, body?: object): Promise<T> {
-    const response = await this.request(path, query, body);
+  private async json<T>(path: string, query: Query = {}, body?: object, method = body ? "POST" : "GET"): Promise<T> {
+    const response = await this.request(path, query, body, "error", method);
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error(`GitHub ${body ? "POST" : "GET"} ${path || "(repository)"} returned HTTP ${response.status}.`);
+      throw new Error(`GitHub ${method} ${path || "(repository)"} returned HTTP ${response.status}.`);
     }
     return response.json() as Promise<T>;
   }
@@ -101,6 +102,14 @@ export class GitHub {
       }
     }
     return pr && { number: pr.number, label: `#${pr.number}`, url: pr.html_url };
+  }
+
+  async updateDescription(number: number, sha: string, summary: string) {
+    const path = `/pulls/${number}`;
+    return refreshManagedDescription(sha, summary, this.signal, async () => {
+      const pr = await this.json<{ body: string | null; head?: { sha: string }; state: string }>(path);
+      return { body: pr.body, sha: pr.head?.sha ?? null, open: pr.state === "open" };
+    }, body => this.json(path, {}, { body }, "PATCH"));
   }
 
   private async logTail(id: number) {
@@ -146,7 +155,7 @@ export class GitHub {
     return lines.join("\n").slice(-8000);
   }
 
-  async waitForChecks({ branch, sha, options, requiredJobs, signal, log, urls }: CheckWatch): Promise<FailedCheck[]> {
+  async waitForChecks({ branch, sha, options, requiredJobs, signal, log, urls, updateJobs }: CheckWatch): Promise<FailedCheck[]> {
     const deadline = Date.now() + options.waitMinutes * 60_000;
     const completed = new Map<string, ActionsJob[]>();
     const selected = new Set(options.jobs);
@@ -189,6 +198,9 @@ export class GitHub {
         urls("pipelineUrl", current[0].html_url);
         missing = [...requiredJobs].filter(name => !jobs.some(job => job.name === name));
         const relevant = jobs.filter(job => !selected.size || selected.has(job.name));
+        updateJobs?.(relevant.map(job => ({
+          id: String(job.id), name: job.name, phase: jobPhase(job.conclusion ?? job.status, job.status === "completed"),
+        })));
         const summary = "Actions jobs: " + (relevant.map(job => `${job.name}=${job.conclusion ?? job.status}`).join(", ") || "waiting for matching jobs");
         if (summary !== previous) log(summary);
         previous = summary;

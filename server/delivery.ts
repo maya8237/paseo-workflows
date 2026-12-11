@@ -5,18 +5,19 @@ import { GitLab } from "./gitlab";
 import { GitHub } from "./github";
 import { remoteProject, type ChangeRequest, type CheckWatch } from "./forge";
 import { git } from "./git";
+import { summarizePushedChanges } from "./change-description";
 
-type Hooks = Pick<CheckWatch, "signal" | "log" | "urls"> & {
+export type PushedCommit = { branch: string; sha: string; remote: string };
+
+type Hooks = Pick<CheckWatch, "signal" | "log" | "urls" | "updateJobs"> & {
   agent: (kind: "review" | "fix", prompt: string) => Promise<string>;
   before?: (stage: Stage) => Promise<void>;
   after?: (stage: Stage) => Promise<void>;
   deliveryTree?: string;
+  pushed?: PushedCommit;
 };
 
 export function validateDelivery(options: DeliveryOptions) {
-  if ((options.commit || options.mergeRequest) && !options.title) {
-    throw new Error("Enter a commit message or PR/MR title.");
-  }
   if (options.repair && !(options.watch && options.commit && options.push)) {
     throw new Error("Automatic repair requires Watch CI, Commit, and Push.");
   }
@@ -28,18 +29,25 @@ export function validateDelivery(options: DeliveryOptions) {
 export async function runDelivery(cwd: string, kind: "default" | "github" | "gitlab", o: DeliveryOptions, h: Hooks) {
   const g = (...args: string[]) => git(cwd, h.signal, ...args);
   let deliveryTree = h.deliveryTree;
+  let pushed = h.pushed;
   const head = () => g("rev-parse", "HEAD");
   const current = () => g("symbolic-ref", "--short", "HEAD");
   const dirty = () => g("status", "--porcelain=v1", "--untracked-files=all");
   let branch = await current();
-  const needsRemote = o.push || o.mergeRequest || o.watch || o.branchFromDefault;
+  const needsRemote = o.push || o.mergeRequest || o.watch || o.branchFromDefault || Boolean(pushed);
   const remote = needsRemote ? await g("remote", "get-url", "--push", "--all", o.remote) : "";
   if (remote.includes("\n")) throw new Error("Choose a remote with exactly one push URL.");
   const github = kind === "github" || (kind === "default" && needsRemote && remoteProject(remote).host === "github.com");
   const api = needsRemote ? (github ? new GitHub(remote, h.signal) : new GitLab(remote, h.signal)) : undefined;
   const target = await api?.defaultBranch();
   if (api && !target) throw new Error(`${api.name} has no default branch.`);
-  if (branch === target && (o.commit || o.push || o.mergeRequest)) {
+  if (pushed) {
+    if (pushed.branch !== branch || pushed.sha !== await head() || pushed.remote !== remote || await dirty()) {
+      throw new Error("The checkout or remote changed after the earlier push. Push the updated commit before calling this workflow.");
+    }
+    if (branch === target) throw new Error(`Push a feature branch before calling this ${api!.requestName} workflow.`);
+    h.log(`Using the previously pushed commit ${pushed.sha.slice(0, 12)}.`);
+  } else if (branch === target && (o.commit || o.push || o.mergeRequest)) {
     if (o.branchFromDefault) {
       await h.before?.("branch");
       branch = `paseo/${github ? "github" : "gitlab"}-${randomUUID().slice(0, 12)}`;
@@ -110,34 +118,48 @@ export async function runDelivery(cwd: string, kind: "default" | "github" | "git
       throw new Error("The Git push remote changed during the workflow.");
     }
     await g("push", "--", o.remote, `${sha}:refs/heads/${branch}`);
+    pushed = { branch, sha, remote };
     h.log(`Pushed ${branch} at ${sha.slice(0, 12)}.`);
     await h.after?.("push");
   };
 
-  if (o.commit && !await commitChanges(o.title)) h.log("The working tree has no changes to commit.");
+  if (!pushed && o.commit && !await commitChanges(o.commitMessage)) h.log("The working tree has no changes to commit.");
   let sha = await head();
   if (o.repair && await dirty()) throw new Error("Automatic repair requires a clean working tree.");
-  if (o.push) await push(sha);
-  if (!api || !target || !(o.mergeRequest || o.watch)) return deliveryTree;
+  if (!pushed && o.push) await push(sha);
+  if (!api || !target || !(o.mergeRequest || o.watch)) return { deliveryTree, pushed };
   let request: ChangeRequest | undefined;
+  const refreshDescription = async () => {
+    if (!request || o.updateDescription === false || (!pushed && !o.mergeRequest)) return;
+    try {
+      const summary = await summarizePushedChanges(cwd, h.signal, remote, branch, target, sha);
+      if (await api.updateDescription(request.number, sha, summary)) {
+        h.log(`Updated ${api.requestName} ${request.label} description.`);
+      }
+    } catch (error) {
+      h.signal.throwIfAborted();
+      h.log(`Could not update ${api.requestName} ${request.label} description. ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   if (branch !== target) {
     if (o.mergeRequest) await h.before?.("mergeRequest");
     request = await api.findRequest(branch, target, o.mergeRequest ? o.title : undefined);
     if (request) {
       h.urls("mergeRequestUrl", request.url);
       h.log(`Using ${api.requestName} ${request.label}.`);
+      await refreshDescription();
     }
     if (o.mergeRequest) await h.after?.("mergeRequest");
   }
 
-  if (!o.watch) return deliveryTree;
+  if (!o.watch) return { deliveryTree, pushed };
   const requiredJobs = new Set(o.jobs);
   const { log, signal, urls } = h;
   for (let fixes = 0; ; fixes++) {
     await h.before?.("watch");
-    const failures = await api.waitForChecks({ branch, sha, request, options: o, requiredJobs, log, signal, urls });
+    const failures = await api.waitForChecks({ branch, sha, request, options: o, requiredJobs, log, signal, urls, updateJobs: h.updateJobs });
     await h.after?.("watch");
-    if (!failures.length) return deliveryTree;
+    if (!failures.length) return { deliveryTree, pushed };
     if (!o.repair || fixes >= o.maxFixes) {
       throw new Error(`CI jobs failed: ${failures.map(job => job.name).join(", ")}.`);
     }
@@ -161,10 +183,13 @@ export async function runDelivery(cwd: string, kind: "default" | "github" | "git
     await verifyHead(sha);
     // Repairs are verified by the next push review and CI run.
     deliveryTree = undefined;
-    if (!await commitChanges(`Fix ${api.name} CI failures`)) {
+    const jobNames = failures.map(job => job.name).join(", ").replace(/\s+/g, " ");
+    const subject = `Fix ${api.name} CI (attempt ${fixes + 1}): ${jobNames}`.slice(0, 100);
+    if (!await commitChanges(subject)) {
       throw new Error("The repair agent left no changes to commit.");
     }
     sha = await head();
     await push(sha);
+    await refreshDescription();
   }
 }

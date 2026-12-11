@@ -1,7 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { WorkflowPanel } from "./client/panel";
-import { WorkflowLauncher } from "./client/sidebar";
 import { WorkflowTheme } from "./client/theme";
 import { AppearanceSettings } from "./client/appearance";
 
@@ -12,7 +11,7 @@ export default function contribute(client: PluginClientContext) {
   });
   client.addScreen({
     id: "workflow-launcher", title: "Workflows",
-    Component: props => <WorkflowTheme theme={props.theme}><WorkflowLauncher {...props} /></WorkflowTheme>,
+    Component: props => <WorkflowTheme theme={props.theme}><WorkflowPanel {...props} /></WorkflowTheme>,
   });
   client.addSidebarHeaderItem({
     id: "workflows",

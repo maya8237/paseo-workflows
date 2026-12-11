@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { readLogTail, remoteProject, type CheckWatch, type FailedCheck } from "./forge";
+import { jobPhase, readLogTail, remoteProject, type CheckWatch, type FailedCheck } from "./forge";
+import { refreshManagedDescription } from "./change-description";
 
 type Query = Record<string, string>;
 export type Pipeline = { id: number; sha: string; status: string; web_url: string };
@@ -23,11 +24,11 @@ export class GitLab {
     this.token = token;
   }
 
-  private async request(path: string, query: Query = {}, body?: object) {
+  private async request(path: string, query: Query = {}, body?: object, method = body ? "POST" : "GET") {
     const url = new URL(this.base + path);
     url.search = new URLSearchParams(query).toString();
     const response = await fetch(url, {
-      method: body ? "POST" : "GET",
+      method,
       body: body ? JSON.stringify(body) : undefined,
       headers: { "PRIVATE-TOKEN": this.token, "Content-Type": "application/json" },
       signal: AbortSignal.any([this.signal, AbortSignal.timeout(30_000)]),
@@ -35,13 +36,13 @@ export class GitLab {
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error(`GitLab ${body ? "POST" : "GET"} ${path || "(project)"} returned HTTP ${response.status}.`);
+      throw new Error(`GitLab ${method} ${path || "(project)"} returned HTTP ${response.status}.`);
     }
     return response;
   }
 
-  async json<T>(path: string, query?: Query, body?: object): Promise<T> {
-    return (await this.request(path, query, body)).json() as Promise<T>;
+  async json<T>(path: string, query?: Query, body?: object, method?: string): Promise<T> {
+    return (await this.request(path, query, body, method)).json() as Promise<T>;
   }
 
   async list<T>(path: string, query: Query = {}): Promise<T[]> {
@@ -77,6 +78,14 @@ export class GitLab {
     return mr && { number: mr.iid, label: `!${mr.iid}`, url: mr.web_url };
   }
 
+  async updateDescription(number: number, sha: string, summary: string) {
+    const path = `/merge_requests/${number}`;
+    return refreshManagedDescription(sha, summary, this.signal, async () => {
+      const mr = await this.json<{ description: string | null; sha: string | null; state: string }>(path);
+      return { body: mr.description, sha: mr.sha, open: mr.state === "opened" };
+    }, description => this.json(path, {}, { description }, "PUT"));
+  }
+
   private async trace(id: number) {
     try {
       const response = await this.request(`/jobs/${id}/trace`);
@@ -104,6 +113,9 @@ export class GitLab {
         h.urls("pipelineUrl", pipeline.web_url);
         const pipelineJobs = await this.list<Job>(`/pipelines/${pipeline.id}/jobs`);
         const jobs = assessJobs(pipelineJobs, o.jobs);
+        h.updateJobs?.(jobs.relevant.map(job => ({
+          id: String(job.id), name: job.name, phase: jobPhase(job.status),
+        })));
         const missing = [...requiredJobs].filter(name => !pipelineJobs.some(job => job.name === name));
         const summary = `Pipeline #${pipeline.id} (${pipeline.status}): `
           + (jobs.relevant.map(job => `${job.name}=${job.status}`).join(", ") || "no matching jobs");

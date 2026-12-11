@@ -14,20 +14,21 @@ type DefaultHooks = {
 const editRules = "Work only in the current checkout. Leave changes unstaged and do not commit, push, or change the branch.";
 const readRules = "Inspect the current checkout without editing files, staging, or changing Git history.";
 
-export async function runDefault(cwd: string, workflow: Workflow, objective: string, h: DefaultHooks) {
+export async function runDefault(cwd: string, workflow: Workflow, objective: string, h: DefaultHooks, trackGit: boolean = true) {
   const on = workflowNodes(workflow).enabled;
-  const indexDir = await mkdtemp(join(tmpdir(), "paseo-review-"));
-  const env = { GIT_INDEX_FILE: join(indexDir, "index") };
+  const indexDir = trackGit ? await mkdtemp(join(tmpdir(), "paseo-review-")) : undefined;
+  const env = indexDir ? { GIT_INDEX_FILE: join(indexDir, "index") } : {};
   const git = (...args: string[]) => gitWithEnv(cwd, h.signal, env, ...args);
   try {
-    const startingHead = await git("rev-parse", "HEAD");
-    const branch = await git("symbolic-ref", "HEAD");
+    const startingHead = trackGit ? await git("rev-parse", "HEAD") : undefined;
+    const branch = trackGit ? await git("symbolic-ref", "HEAD") : undefined;
     const verifyBranch = async () => {
-      if (await git("rev-parse", "HEAD") !== startingHead || await git("symbolic-ref", "HEAD") !== branch) {
+      if (trackGit && (await git("rev-parse", "HEAD") !== startingHead || await git("symbolic-ref", "HEAD") !== branch)) {
         throw new Error("A workflow step changed the branch or HEAD. Inspect the checkout before running delivery.");
       }
     };
     const tree = async () => {
+      if (!trackGit) return undefined;
       await verifyBranch();
       await git("read-tree", "HEAD");
       await git("add", "-A", "--", ":/");
@@ -41,9 +42,10 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
         + "Return a concrete implementation plan and acceptance checks.")).slice(0, 16000);
       if (await tree() !== before) throw new Error("The planner changed the checkout.");
     }
-    const task = `Objective: ${objective}\n\nPlan: ${plan || "(planning skipped)"}`;
+    let task = `Objective: ${objective}\n\nPlan: ${plan || "(planning skipped)"}`;
     if (on("implement")) {
-      await h.agent("implement", `${editRules}\n\n${task}\n\nImplement the task and verify relevant behavior.`);
+      const result = await h.agent("implement", `${editRules}\n\n${task}\n\nImplement the task and verify relevant behavior.`);
+      if (!trackGit) task += `\n\nImplementation report (verify independently): ${result.slice(0, 12000)}`;
       await verifyBranch();
     }
     let feedback = "";
@@ -59,7 +61,8 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
         const before = await tree();
         if (on("review")) {
           const result = (await h.agent("review", `${readRules}\n\n${task}\n\n`
-            + "Review git diff HEAD and inspect all untracked source files. Look for correctness issues and missing checks. "
+            + (trackGit ? "Review git diff HEAD and inspect all untracked source files. " : "Inspect the files related to the objective and the implementation report. ")
+            + "Look for correctness issues and missing checks. "
             + "Start your final reply with APPROVE or BLOCK on its own line, followed by findings.")).trim();
           if (await tree() !== before) throw new Error("The reviewer changed the checkout.");
           if (!/^(APPROVE|BLOCK)(?:\r?\n|$)/.test(result)) {
@@ -81,6 +84,6 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
     }
     throw new Error("No verification rounds were configured.");
   } finally {
-    await rm(indexDir, { recursive: true, force: true });
+    if (indexDir) await rm(indexDir, { recursive: true, force: true });
   }
 }

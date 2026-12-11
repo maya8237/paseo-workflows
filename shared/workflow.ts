@@ -2,29 +2,59 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { agentConfig } from "./builder";
 
-const workspace = z.object({ workspaceId: z.string().min(1) });
+const entityId = z.string().min(1).max(512);
+const path = z.string().trim().min(1).max(4096);
+const target = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("project"), projectId: entityId }),
+  z.object({ kind: z.literal("directory"), path }),
+  z.object({ kind: z.literal("workspace"), workspaceId: entityId }),
+]);
+const checkoutMode = z.enum(["worktree", "current"]);
 const runAgent = z.object({
   id: z.string(), name: z.string(), workflowId: z.string(), step: z.string(),
   phase: z.enum(["running", "permission", "finished", "failed", "stopped"]),
+  detail: z.string().optional(),
 });
 export type RunAgent = z.infer<typeof runAgent>;
-const status = z.object({
-  phase: z.enum(["idle", "running", "stopping", "succeeded", "failed", "cancelled"]),
+const runEvent = z.object({
+  at: z.number(), title: z.string(), workflow: z.string().optional(),
+  kind: z.enum(["step", "milestone", "success", "error", "cancelled"]),
+});
+export type RunEvent = z.infer<typeof runEvent>;
+const jobs = z.object({
+  id: z.string(), name: z.string(),
+  phase: z.enum(["queued", "running", "succeeded", "failed", "skipped", "cancelled", "blocked"]),
+});
+export type RunJob = z.infer<typeof jobs>;
+const summary = z.object({
+  id: z.uuid(), workflowId: z.string(), workflowName: z.string(), title: z.string(),
+  target: z.object({ kind: z.enum(["project", "directory", "workspace"]), label: z.string(), directory: z.string() }),
+  startedAt: z.number(), finishedAt: z.number().optional(),
+  phase: z.enum(["running", "agent_stopped", "agent_failed", "stopping", "succeeded", "failed", "cancelled"]),
+  step: z.string().optional(),
+});
+export type RunSummary = z.infer<typeof summary>;
+export const isPausedRun = (run: Pick<RunSummary, "phase">) => run.phase === "agent_stopped" || run.phase === "agent_failed";
+export const isActiveRun = (run: Pick<RunSummary, "phase">) => run.phase === "running" || run.phase === "stopping" || isPausedRun(run);
+export const status = summary.extend({
   messages: z.array(z.string()),
+  events: z.array(runEvent).default([]),
+  jobs: z.array(jobs).default([]),
   mergeRequestUrl: z.string().optional(),
   pipelineUrl: z.string().optional(),
   checkout: z.string().optional(),
-  step: z.string().optional(),
-  workflowId: z.string().optional(),
+  checkoutMode: checkoutMode.optional(),
   activeWorkflowId: z.string().optional(),
-  agents: z.array(runAgent).optional(),
+  agents: z.array(runAgent),
 });
 export type Status = z.infer<typeof status>;
 
-export const runInput = workspace.extend({
+export const runInput = z.object({
+  target,
+  checkoutMode: checkoutMode.default("worktree"),
   workflowId: z.string().min(1).max(80),
   objective: z.string().trim().max(16000),
-  title: z.string().trim().max(250),
+  title: z.string().trim().max(250).default(""),
   remote: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
   jobs: z.array(z.string().min(1)).max(200),
   waitMinutes: z.number().int().min(1).max(1440),
@@ -32,9 +62,11 @@ export const runInput = workspace.extend({
 });
 export type RunInput = z.infer<typeof runInput>;
 export type DeliveryOptions = Pick<RunInput, "title" | "remote" | "jobs" | "waitMinutes"> & {
+  commitMessage: string;
   commit: boolean;
   push: boolean;
   mergeRequest: boolean;
+  updateDescription?: boolean;
   branchFromDefault: boolean;
   watch: boolean;
   repair: boolean;
@@ -43,5 +75,9 @@ export type DeliveryOptions = Pick<RunInput, "title" | "remote" | "jobs" | "wait
 };
 
 export const start = defineRpc({ name: "workflow.start", input: runInput, output: status });
-export const read = defineRpc({ name: "workflow.read", input: workspace, output: status });
-export const stop = defineRpc({ name: "workflow.stop", input: workspace, output: status });
+export const read = defineRpc({
+  name: "workflow.read", input: z.object({ runId: z.uuid().optional() }),
+  output: z.object({ runs: z.array(summary), selected: status.nullable() }),
+});
+export type RunFeed = z.output<typeof read.output>;
+export const stop = defineRpc({ name: "workflow.stop", input: z.object({ runId: z.uuid() }), output: status });

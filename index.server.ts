@@ -7,8 +7,8 @@ export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(workflowLibrary);
   const runs = createWorkflowRuns();
 
-  server.handle(read, ({ workspaceId }) => runs.read(workspaceId));
-  server.handle(stop, ({ workspaceId }) => runs.stop(workspaceId));
+  server.handle(read, ({ runId }) => runs.read(runId));
+  server.handle(stop, ({ runId }) => runs.stop(runId));
   server.handle(start, async (input, context) => {
     const saved = await settings.read();
     if (saved.status !== "ready") throw new Error("The workflow library is unavailable.");

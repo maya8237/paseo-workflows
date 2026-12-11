@@ -1,4 +1,4 @@
-import type { DeliveryOptions } from "../shared/workflow";
+import type { DeliveryOptions, RunJob } from "../shared/workflow";
 
 export type ChangeRequest = { number: number; label: string; url: string };
 export type FailedCheck = { name: string; url: string; diagnostics: () => Promise<string> };
@@ -11,7 +11,25 @@ export type CheckWatch = {
   signal: AbortSignal;
   log: (message: string) => void;
   urls: (kind: "mergeRequestUrl" | "pipelineUrl", url: string) => void;
+  updateJobs?: (jobs: RunJob[]) => void;
 };
+
+export function jobPhase(state: string, completed = false): RunJob["phase"] {
+  switch (state) {
+    case "success": return "succeeded";
+    case "failed":
+    case "failure":
+    case "timed_out": return "failed";
+    case "in_progress":
+    case "running": return "running";
+    case "skipped": return "skipped";
+    case "canceled":
+    case "cancelled": return "cancelled";
+    case "action_required":
+    case "manual": return "blocked";
+    default: return completed ? "blocked" : "queued";
+  }
+}
 
 export const withoutForgeTokens = { GITLAB_TOKEN: undefined, GITHUB_TOKEN: undefined, GH_TOKEN: undefined };
 

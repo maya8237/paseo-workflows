@@ -51,8 +51,10 @@ const step = z.object({
 });
 const workflow = named.extend({
   kind: z.enum(["default", "gitlab", "github"]),
+  projectId: z.string().min(1).max(512).optional(),
   enabled: z.boolean(),
   hidden: z.boolean().optional(),
+  updateDescription: z.boolean().optional(),
   rounds: z.number().int().min(1).max(100),
   steps: z.array(step).max(stages.length),
 });
@@ -110,17 +112,21 @@ export function template(kind: Workflow["kind"], newId: string, name: string): W
 }
 
 const catalogSchema = z.object({
-  workflows: z.array(workflow).max(100).default([
+  workflows: z.array(workflow).max(100).default(() => [
     template("default", "default", "Default"),
     template("gitlab", "gitlab-mr-repair", "GitLab MR Repair"),
     template("github", "github-pr-repair", "GitHub PR Repair"),
   ]),
-  agents: z.array(agent).max(100).default(defaultAgents),
+  agents: z.array(agent).max(100).default(() => defaultAgents.map(item => ({ ...item, skills: [...item.skills] }))),
   skills: z.array(skill).max(100).default([]),
   hooks: z.array(hook).max(100).default([]),
 });
 
 export type Catalog = z.infer<typeof catalogSchema>;
+
+export function workflowAvailable(workflow: Workflow, projectId?: string) {
+  return !workflow.projectId || workflow.projectId === projectId;
+}
 
 export function workflowChain(catalog: Catalog, entry: Workflow) {
   const workflows: Workflow[] = [];
@@ -143,6 +149,16 @@ export function workflowAgents(catalog: Catalog, workflows: readonly Workflow[])
   return catalog.agents.filter(agent => ids.has(agent.id));
 }
 
+export function workflowLaunchIssue(workflows: readonly Workflow[]) {
+  let hasPush = false;
+  for (const [index, item] of workflows.entries()) {
+    if (index > 0 && item.kind !== "default" && !hasPush) {
+      return `Enable Push in an earlier workflow before calling ${item.name}.`;
+    }
+    hasPush ||= workflowNodes(item).enabled("push");
+  }
+}
+
 export function catalogIssue(catalog: Catalog) {
   for (const items of [catalog.workflows, catalog.agents, catalog.skills, catalog.hooks]) {
     if (new Set(items.map(item => item.id)).size !== items.length) return "Each library entry needs a unique ID.";
@@ -161,8 +177,12 @@ export function catalogIssue(catalog: Catalog) {
       if (node.stage === "call") {
         if (node.enabled && !node.targetWorkflowId) return `Choose a workflow for ${item.name} → Call workflow.`;
         if (node.targetWorkflowId === item.id) return `${item.name} cannot call itself.`;
-        if (node.targetWorkflowId && !catalog.workflows.some(target => target.id === node.targetWorkflowId)) {
-          return `${item.name} → Call workflow references a missing workflow.`;
+        if (node.targetWorkflowId) {
+          const target = catalog.workflows.find(entry => entry.id === node.targetWorkflowId);
+          if (!target) return `${item.name} → Call workflow references a missing workflow.`;
+          if (!workflowAvailable(target, item.projectId)) {
+            return `${item.name} can only call global workflows or workflows for its own project.`;
+          }
         }
       }
       if (node.agentId && !catalog.agents.some(agent => agent.id === node.agentId)) {
