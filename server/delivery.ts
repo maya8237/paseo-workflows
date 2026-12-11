@@ -1,5 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Stage } from "../shared/builder";
+import { defaultIntegrations, integrationIssue, type Forge, type Integrations } from "../shared/integrations";
 import type { DeliveryOptions } from "../shared/workflow";
 import { GitLab } from "./gitlab";
 import { GitHub } from "./github";
@@ -7,7 +8,7 @@ import { remoteProject, type ChangeRequest, type CheckWatch } from "./forge";
 import { git } from "./git";
 import { summarizePushedChanges } from "./change-description";
 
-export type PushedCommit = { branch: string; sha: string; remote: string };
+export type PushedCommit = { branch: string; sha: string; remoteHash: string };
 
 type Hooks = Pick<CheckWatch, "signal" | "log" | "urls" | "updateJobs"> & {
   agent: (kind: "review" | "fix", prompt: string) => Promise<string>;
@@ -15,7 +16,25 @@ type Hooks = Pick<CheckWatch, "signal" | "log" | "urls" | "updateJobs"> & {
   after?: (stage: Stage) => Promise<void>;
   deliveryTree?: string;
   pushed?: PushedCommit;
+  onPush?: (commit: PushedCommit, tree?: string) => Promise<void>;
+  onBranch?: (branch: string) => Promise<void>;
+  integrations?: Integrations;
 };
+
+export function needsDeliveryRemote(options: DeliveryOptions) {
+  return options.push || options.mergeRequest || options.watch || options.branchFromDefault;
+}
+
+export async function deliveryRemote(cwd: string, signal: AbortSignal, name: string) {
+  const url = await git(cwd, signal, "remote", "get-url", "--push", "--all", name);
+  if (url.includes("\n")) throw new Error("Choose a remote with exactly one push URL.");
+  return url;
+}
+
+export function deliveryForge(kind: "default" | Forge, remote: string): Forge {
+  if (kind !== "default") return kind;
+  return remoteProject(remote).host === "github.com" ? "github" : "gitlab";
+}
 
 export function validateDelivery(options: DeliveryOptions) {
   if (options.repair && !(options.watch && options.commit && options.push)) {
@@ -26,23 +45,28 @@ export function validateDelivery(options: DeliveryOptions) {
   }
 }
 
-export async function runDelivery(cwd: string, kind: "default" | "github" | "gitlab", o: DeliveryOptions, h: Hooks) {
+export async function runDelivery(cwd: string, kind: "default" | Forge, o: DeliveryOptions, h: Hooks) {
   const g = (...args: string[]) => git(cwd, h.signal, ...args);
+  const settings = h.integrations ?? defaultIntegrations;
+  const issue = integrationIssue(kind, settings);
+  if (issue) throw new Error(issue);
   let deliveryTree = h.deliveryTree;
   let pushed = h.pushed;
   const head = () => g("rev-parse", "HEAD");
   const current = () => g("symbolic-ref", "--short", "HEAD");
   const dirty = () => g("status", "--porcelain=v1", "--untracked-files=all");
   let branch = await current();
-  const needsRemote = o.push || o.mergeRequest || o.watch || o.branchFromDefault || Boolean(pushed);
-  const remote = needsRemote ? await g("remote", "get-url", "--push", "--all", o.remote) : "";
-  if (remote.includes("\n")) throw new Error("Choose a remote with exactly one push URL.");
-  const github = kind === "github" || (kind === "default" && needsRemote && remoteProject(remote).host === "github.com");
-  const api = needsRemote ? (github ? new GitHub(remote, h.signal) : new GitLab(remote, h.signal)) : undefined;
+  const needsRemote = needsDeliveryRemote(o) || Boolean(pushed);
+  const remote = needsRemote ? await deliveryRemote(cwd, h.signal, o.remote) : "";
+  const remoteHash = createHash("sha256").update(remote).digest("hex");
+  const forge = needsRemote ? deliveryForge(kind, remote) : undefined;
+  const remoteIssue = forge && integrationIssue(forge, settings);
+  if (remoteIssue) throw new Error(remoteIssue);
+  const api = forge === "github" ? new GitHub(remote, h.signal) : forge === "gitlab" ? new GitLab(remote, h.signal) : undefined;
   const target = await api?.defaultBranch();
   if (api && !target) throw new Error(`${api.name} has no default branch.`);
   if (pushed) {
-    if (pushed.branch !== branch || pushed.sha !== await head() || pushed.remote !== remote || await dirty()) {
+    if (pushed.branch !== branch || pushed.sha !== await head() || pushed.remoteHash !== remoteHash || await dirty()) {
       throw new Error("The checkout or remote changed after the earlier push. Push the updated commit before calling this workflow.");
     }
     if (branch === target) throw new Error(`Push a feature branch before calling this ${api!.requestName} workflow.`);
@@ -50,8 +74,9 @@ export async function runDelivery(cwd: string, kind: "default" | "github" | "git
   } else if (branch === target && (o.commit || o.push || o.mergeRequest)) {
     if (o.branchFromDefault) {
       await h.before?.("branch");
-      branch = `paseo/${github ? "github" : "gitlab"}-${randomUUID().slice(0, 12)}`;
+      branch = `paseo/${forge}-${randomUUID().slice(0, 12)}`;
       await g("switch", "-c", branch);
+      await h.onBranch?.(branch);
       h.log(`Created ${branch} from the default branch.`);
       await h.after?.("branch");
     } else if (o.mergeRequest) {
@@ -118,7 +143,8 @@ export async function runDelivery(cwd: string, kind: "default" | "github" | "git
       throw new Error("The Git push remote changed during the workflow.");
     }
     await g("push", "--", o.remote, `${sha}:refs/heads/${branch}`);
-    pushed = { branch, sha, remote };
+    pushed = { branch, sha, remoteHash };
+    await h.onPush?.(pushed, deliveryTree);
     h.log(`Pushed ${branch} at ${sha.slice(0, 12)}.`);
     await h.after?.("push");
   };

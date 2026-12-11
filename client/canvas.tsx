@@ -38,7 +38,7 @@ function LaneLabel({ text, x, y, conditional }: { text: string; x: number; y: nu
   return <View style={[styles.row, { position: "absolute", left: x, top: y, gap: 6,
     paddingHorizontal: 7, paddingVertical: 4, borderRadius: 5,
     backgroundColor: conditional ? colors.accentSoft : colors.field }]}>
-    {conditional && <Icon name="RotateCcw" color={colors.accent} size={12} />}
+    {conditional && <Icon name="RotateCcw" color={colors.muted} size={12} />}
     <Text style={[styles.caption, { color: conditional ? colors.accentText : colors.muted }]}>{text}</Text>
   </View>;
 }
@@ -54,6 +54,7 @@ function Node({ placed, kind, agent, callTarget, selected, running, inactive, op
   const color = running || selected ? colors.accent : colors.border;
   const requestName = kind === "github" ? "PR" : kind === "gitlab" ? "MR" : "PR/MR";
   const name = stage === "mergeRequest" ? `Open ${requestName}` : stage === "branch" ? "Branch" : stageLabel(stage, kind);
+  const ifCount = stage === "implement" ? step.ifChecks?.length ?? 0 : 0;
   const ciName = kind === "github" ? "GitHub Actions" : kind === "gitlab" ? "GitLab CI" : "Remote CI";
   const detail = running ? "Running" : !enabled ? "Off" : stage === "call" ? callTarget?.name ?? "Choose workflow"
     : agentStages.has(stage) ? agent?.name ?? "Paseo agent"
@@ -61,6 +62,7 @@ function Node({ placed, kind, agent, callTarget, selected, running, inactive, op
       : stage === "branch" ? "From default" : stage === "mergeRequest" ? "Open or reuse" : stage === "watch" ? ciName : "Git";
 
   return <Pressable accessibilityRole="button" accessibilityLabel={stageLabel(stage, kind)}
+    accessibilityHint={ifCount ? `${ifCount} If ${ifCount === 1 ? "check" : "checks"}` : undefined}
     accessibilityState={{ selected }} onPress={() => open(stage)}
     style={({ pressed }) => [focus, {
       position: "absolute", left: x - cardWidth / 2, top: y, width: cardWidth, height: cardHeight,
@@ -69,9 +71,12 @@ function Node({ placed, kind, agent, callTarget, selected, running, inactive, op
       backgroundColor: pressed || selected || running ? colors.accentSoft : enabled ? colors.panel : colors.field,
       boxShadow: selected ? `0 0 0 3px ${colors.halo}` : undefined,
     }]}>
-    <View style={{ width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center",
-      backgroundColor: enabled ? colors.accentSoft : colors.field, marginBottom: 2 }}>
-      <Icon name={stepIcons[stage]} size={15} color={enabled ? colors.accent : colors.muted} />
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 2 }}>
+      <View style={{ width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center",
+        backgroundColor: enabled ? colors.accentSoft : colors.field }}>
+        <Icon name={stepIcons[stage]} size={15} color={enabled && (selected || running) ? colors.accent : colors.muted} />
+      </View>
+      {ifCount > 0 && <Text style={{ color: colors.muted, fontSize: 10 }}>{ifCount === 1 ? "If" : `If ×${ifCount}`}</Text>}
     </View>
     <Text numberOfLines={1} style={{ color: enabled ? colors.text : colors.muted, fontSize: 12, fontWeight: "700" }}>{name}</Text>
     <Text numberOfLines={1} style={{ color: running ? colors.accentText : colors.muted, fontSize: 10.5 }}>{detail}</Text>
@@ -132,7 +137,7 @@ export function WorkflowCanvas({ steps, kind, agents, callTarget, selected, acti
   const call = hasDeliveryActions ? steps.find(step => step.stage === "call") : undefined;
   const success = call ? place(call, main.length - 1, fix ? 375 : 220) : undefined;
   const canRepair = Boolean(fix?.step.enabled && (defaultFlow ? returnTo : watch && commit));
-  const repairColor = canRepair ? colors.accent : colors.bypass;
+  const repairColor = canRepair ? colors.wire : colors.bypass;
   const failureY = 174;
   const height = success ? success.y + 111 : entry ? deliveryY + 111 : fix ? 366 : 240;
 

@@ -8,6 +8,14 @@
 - Refreshes the request description from pushed commits and files while preserving notes.
 - Pauses a workflow when its agent stops or fails, with the option to continue in the same chat.
 - Fixed Codex Planner and Reviewer startup by applying read-only through the Codex sandbox.
+- Added host-wide switches and API-token status for GitHub and GitLab in Plugin Settings.
+- Used neutral workflow arrows across diagrams and kept pink accents for active step details.
+- Added If checks after Implement, same-chat retries for required failures, and Execute step in a temporary worktree.
+- Added native Paseo tools for editing the workflow library and controlling runs from chat.
+- Updated dark surfaces and added muted green and red switch tracks with visible On and Off labels.
+- Added `GITHUB_PERSONAL_ACCESS_TOKEN` and `GITLAB_PERSONAL_ACCESS_TOKEN` as API token fallbacks.
+- Reused Paseo's standard GitHub and GitLab CLI credentials before checking personal access token aliases.
+- Added resume for cancelled runs with a saved checkpoint and clearer Codex sign-in errors.
 
 ## 0.0.1
 

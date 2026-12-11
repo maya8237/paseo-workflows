@@ -3,11 +3,15 @@ import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { WorkflowPanel } from "./client/panel";
 import { WorkflowTheme } from "./client/theme";
 import { AppearanceSettings } from "./client/appearance";
+import { IntegrationSettings } from "./client/integrations";
+import { AgentToolsSettings } from "./client/agent-tools-settings";
 
 export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({
     id: "appearance", title: "Paseo Workflows", icon: "Workflow",
-    Component: props => <WorkflowTheme theme={props.theme}><AppearanceSettings /></WorkflowTheme>,
+    Component: props => <WorkflowTheme theme={props.theme}>
+      <IntegrationSettings /><AgentToolsSettings /><AppearanceSettings />
+    </WorkflowTheme>,
   });
   client.addScreen({
     id: "workflow-launcher", title: "Workflows",

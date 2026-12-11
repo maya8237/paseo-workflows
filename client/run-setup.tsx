@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { workflowAgents, workflowAvailable, workflowChain, workflowLaunchIssue, workflowNodes, type AgentConfig, type Catalog, type Stage } from "../shared/builder";
+import { integrationIssue, integrationSettings } from "../shared/integrations";
 import { runInput, start, type RunInput, type Status } from "../shared/workflow";
 import { AgentOverrides } from "./run-agents";
 import { Action, Choices, Field, Section } from "./controls";
@@ -16,6 +17,7 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
 }) {
   const { colors, styles } = useWorkflowTheme();
   const startRun = useRpc(start);
+  const integrations = useSettings(integrationSettings);
   const [targetKind, setTargetKind] = useState<RunInput["target"]["kind"]>(workspace ? "workspace" : "project");
   const [checkoutMode, setCheckoutMode] = useState<RunInput["checkoutMode"]>("worktree");
   const [projectId, setProjectId] = useState("");
@@ -37,7 +39,9 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
   const picker = available.filter(item => showHidden || !item.hidden);
   const workflow = picker.find(item => item.id === selected) ?? picker.find(item => item.enabled) ?? picker[0];
   const chain = workflow ? workflowChain(catalog, workflow).workflows : [];
-  const launchIssue = workflowLaunchIssue(chain);
+  const launchIssue = workflowLaunchIssue(chain) ?? (integrations.status === "ready"
+    ? chain.map(item => integrationIssue(item.kind, integrations.values)).find(Boolean)
+    : integrations.status === "loading" ? undefined : "Integration settings are unavailable. Check Plugin Settings.");
   const steps = chain.flatMap(item => workflowNodes(item).ordered);
   const nodeEnabled = (stage: Stage) => steps.some(step => step.stage === stage && step.enabled);
   const needsTask = chain.some(item => item.kind === "default");
@@ -137,7 +141,8 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
     {error && <Text accessibilityLiveRegion="polite" selectable style={[styles.body, { color: colors.danger }]}>{error}</Text>}
     <View style={styles.row}>
       <Action label={busy ? "Starting…" : "Run workflow"} icon="Play" primary
-        disabled={busy || unsaved || !target || !workflow?.enabled || Boolean(launchIssue) || (needsTask && !input.objective.trim())}
+        disabled={busy || unsaved || integrations.status !== "ready" || !target || !workflow?.enabled ||
+          Boolean(launchIssue) || (needsTask && !input.objective.trim())}
         onPress={() => void launch()} />
       <Action label="Cancel" quiet disabled={busy} onPress={cancel} />
     </View>

@@ -1,15 +1,18 @@
-import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useRef, useState } from "react";
+import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
+import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { stepIcons, WorkflowCanvas } from "./canvas";
 import {
   agentStages, commandStages, stageLabel, template, workflowAvailable, workflowNodes,
-  type Agent, type Catalog, type Command, type Hook, type Skill, type Stage, type Step, type Workflow,
+  type Agent, type Catalog, type Command, type Hook, type IfCheck, type Skill, type Stage, type Step, type Workflow,
 } from "../shared/builder";
+import { executeStep, type RunInput } from "../shared/workflow";
 import { Action, Checklist, Choices, Field, Section, Toggle } from "./controls";
 import { useWorkflowTheme } from "./theme";
 import { AgentFields } from "./agent-fields";
 import { ProjectChoices } from "./projects";
+import type { WorkspaceTarget } from "./run-setup";
 
 export function makeId(items: { id: string }[], prefix: string) {
   let suffix = 1;
@@ -21,6 +24,21 @@ const addOrRemove = (ids: string[], id: string) => ids.includes(id) ? ids.filter
 const commandDefaults = (): Command => ({ executable: "", args: [], timeoutSeconds: 120 });
 const replace = <T extends { id: string }>(items: T[], next: T): T[] =>
   items.map(item => item.id === next.id ? next : item);
+
+const stepDescriptions: Record<Stage, string> = {
+  plan: "Ask an agent to inspect the checkout and propose an implementation plan and checks.",
+  implement: "Ask an agent to implement the task and leave the changes uncommitted.",
+  check: "Run the configured commands in the checkout. Failures feed the next fix attempt.",
+  review: "Ask an agent to review the changes and return an approval or findings.",
+  fix: "Ask an agent to address failed checks or review findings, then verify again.",
+  final: "Run a final check after approval. Reuse Run checks commands when this step has none.",
+  branch: "Create a feature branch if the selected checkout is on the remote’s default branch.",
+  commit: "Create a local commit with an automatically generated message when files have changed.",
+  push: "Push the workflow’s commit to the selected Git remote.",
+  mergeRequest: "Open or reuse the pull or merge request for this branch. The plugin can refresh its description from pushed changes.",
+  watch: "Wait for CI jobs on the pushed commit. Choose specific jobs when you start the run or watch all jobs.",
+  call: "Run another workflow in the same checkout after the preceding steps succeed.",
+};
 
 function CommandFields({ item, edit }: { item: Command; edit: (next: Command) => void }) {
   const { styles } = useWorkflowTheme();
@@ -37,9 +55,146 @@ function CommandFields({ item, edit }: { item: Command; edit: (next: Command) =>
   );
 }
 
-export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, wide, hostId }: {
+function ExecuteIf({ check, workflow, workspace, hostId }: {
+  check: IfCheck; workflow: Workflow; workspace?: WorkspaceTarget; hostId: string;
+}) {
+  const { colors, styles } = useWorkflowTheme();
+  const execute = useRpc(executeStep);
+  const availableWorkspace = workspace && workflowAvailable(workflow, workspace.projectId) ? workspace : undefined;
+  const [kind, chooseKind] = useState<RunInput["target"]["kind"]>(availableWorkspace ? "workspace" : "project");
+  const [projectId, chooseProject] = useState("");
+  const [directory, setDirectory] = useState("");
+  const [show, setShow] = useState(false);
+  const [running, setRunning] = useState(false);
+  const inFlight = useRef(false);
+  const [result, setResult] = useState<{
+    key: string; outcome?: { passed: boolean; output: string }; error?: string;
+  }>();
+
+  let target: RunInput["target"] | undefined;
+  const selectedProject = workflow.projectId ?? projectId;
+  if (kind === "workspace" && availableWorkspace) target = { kind, workspaceId: availableWorkspace.id };
+  if (kind === "project" && selectedProject) target = { kind, projectId: selectedProject };
+  if (kind === "directory" && !workflow.projectId && directory.trim()) target = { kind, path: directory.trim() };
+  const request = { workflowId: workflow.id, check, target };
+  const key = JSON.stringify(request);
+  const visibleResult = result?.key === key ? result : undefined;
+
+  const run = async () => {
+    if (inFlight.current) return;
+    const input = executeStep.input.safeParse(request);
+    if (!input.success) {
+      const issue = input.error.issues[0];
+      setResult({ key, error: [issue.path.join(" · "), issue.message].filter(Boolean).join(" · ") });
+      return;
+    }
+    inFlight.current = true;
+    setRunning(true);
+    setResult(undefined);
+    try {
+      setResult({ key, outcome: await execute(input.data) });
+    } catch (problem) {
+      setResult({ key, error: problem instanceof Error ? problem.message : String(problem) });
+    } finally {
+      inFlight.current = false;
+      setRunning(false);
+    }
+  };
+
+  return <View style={styles.stack}>
+    {!show ? <Action label="Execute step" icon="Play" onPress={() => setShow(true)} /> : <>
+      <Text style={styles.heading}>Execute step</Text>
+      <Text style={styles.muted}>Run this check once in a temporary Git worktree from the selected checkout’s current commit.</Text>
+      <Text style={styles.muted}>Save a new workflow once before executing an If.</Text>
+      <View style={styles.row}>
+        {availableWorkspace && <Action label="This workspace" icon="PanelsTopLeft"
+          active={kind === "workspace"} onPress={() => chooseKind("workspace")} />}
+        <Action label={workflow.projectId ? "Workflow project" : "Paseo project"} icon="FolderGit2"
+          active={kind === "project"} onPress={() => chooseKind("project")} />
+        {!workflow.projectId && <Action label="Directory" icon="Folder"
+          active={kind === "directory"} onPress={() => chooseKind("directory")} />}
+      </View>
+      {kind === "workspace" && availableWorkspace && <Text style={styles.muted}>{availableWorkspace.name}</Text>}
+      {kind === "project" && !workflow.projectId && <ProjectChoices hostId={hostId} value={projectId} choose={chooseProject} />}
+      {kind === "directory" && !workflow.projectId && <Field label="Directory path" value={directory} edit={setDirectory}
+        hint="Enter an absolute Git checkout path on the Paseo host." placeholder="/path/to/repository" />}
+      <View style={styles.row}>
+        <Action label={running ? "Executing…" : "Execute step"} icon="Play" primary
+          disabled={running || !target || !check.command.executable.trim() || !check.name.trim()}
+          onPress={() => void run()} />
+        <Action label="Close" quiet disabled={running} onPress={() => setShow(false)} />
+      </View>
+      {visibleResult?.error && <Text accessibilityLiveRegion="polite" selectable
+        style={[styles.body, { color: colors.danger }]}>{visibleResult.error}</Text>}
+      {visibleResult?.outcome && <View style={styles.stack}>
+        <Text accessibilityLiveRegion="polite" style={[styles.body, { fontWeight: "700" }, !visibleResult.outcome.passed &&
+          { color: colors.danger }]}>{visibleResult.outcome.passed ? "True · Check passed" : "False · Check failed"}</Text>
+        {visibleResult.outcome.output && <Text selectable style={styles.muted}>{visibleResult.outcome.output}</Text>}
+      </View>}
+    </>}
+  </View>;
+}
+
+function IfChecks({ checks, workflow, hooks, workspace, hostId, edit }: {
+  checks: IfCheck[]; workflow: Workflow; hooks: Hook[]; workspace?: WorkspaceTarget; hostId: string;
+  edit: (checks: IfCheck[]) => void;
+}) {
+  const { colors, styles } = useWorkflowTheme();
+  const [selected, choose] = useState(checks[0]?.id);
+  const check = checks.find(item => item.id === selected);
+  const update = (next: IfCheck) => edit(replace(checks, next));
+  const add = () => {
+    const id = makeId(checks, "if");
+    edit([...checks, {
+      id, name: "If command passes", enabled: true, allowFailure: false,
+      before: [], after: [], command: commandDefaults(),
+    }]);
+    choose(id);
+  };
+
+  return <View style={[styles.stack, { borderTopWidth: 1, borderColor: colors.border, paddingTop: 12 }]}>
+    <View style={[styles.row, { justifyContent: "space-between" }]}>
+      <Text style={styles.heading}>If</Text>
+      <Action label="Add If" icon="Plus" quiet onPress={add} />
+    </View>
+    <Text style={styles.muted}>Check command results after Implement finishes.</Text>
+    {!!checks.length && <View style={styles.stack}>
+      <Choices items={checks.map(item => ({ id: item.id, name: `${item.name || "Untitled If"}${item.enabled ? "" : " (off)"}` }))}
+        selected={check ? [check.id] : []} change={choose} empty="" />
+      {check && <View style={[styles.stack, { backgroundColor: colors.field, borderRadius: 8, padding: 10 }]}>
+        <Field label="Name" value={check.name} edit={name => update({ ...check, name })} />
+        <Toggle label="If enabled" value={check.enabled} edit={enabled => update({ ...check, enabled })} />
+        <CommandFields item={check.command} edit={command => update({ ...check, command })} />
+        <Toggle label="Allow failure" value={check.allowFailure} edit={allowFailure => update({ ...check, allowFailure })} />
+        <Text style={styles.muted}>True (exit code 0) · Continue.</Text>
+        <Text style={styles.muted}>{check.allowFailure
+          ? "False · Record a warning and continue."
+          : "False · Send the failure to the same Implement agent, then check again."}</Text>
+        <Field label="Instructions and tips (optional)" value={check.instructions ?? ""}
+          hint="Send these tips with the command output when the agent needs to fix a failure." multiline
+          edit={instructions => update({ ...check, instructions })} />
+        {!!hooks.length && <>
+          <Text style={styles.caption}>BEFORE IF</Text>
+          <Checklist items={hooks} selected={check.before}
+            change={id => update({ ...check, before: addOrRemove(check.before, id) })} />
+          <Text style={styles.caption}>AFTER IF</Text>
+          <Checklist items={hooks} selected={check.after}
+            change={id => update({ ...check, after: addOrRemove(check.after, id) })} />
+        </>}
+        <ExecuteIf key={check.id} check={check} workflow={workflow} workspace={workspace} hostId={hostId} />
+        <Action label="Remove If" icon="Trash2" quiet danger onPress={() => {
+          const next = checks.filter(item => item.id !== check.id);
+          edit(next);
+          choose(next[0]?.id);
+        }} />
+      </View>}
+    </View>}
+  </View>;
+}
+
+export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, wide, hostId, workspace }: {
   workflow: Workflow; catalog: Catalog; edit: (next: Workflow) => void; remove: () => void; copy: () => void;
-  activeStep?: string; wide: boolean; hostId: string;
+  activeStep?: string; wide: boolean; hostId: string; workspace?: WorkspaceTarget;
 }) {
   const { colors, styles } = useWorkflowTheme();
   const [selected, select] = useState<Stage | null>(null);
@@ -49,6 +204,7 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
   const step = selected ? nodes.get(selected) : undefined;
   const callers = catalog.workflows.filter(item => workflowNodes(item).get("call")?.targetWorkflowId === workflow.id);
   const callTarget = catalog.workflows.find(item => item.id === nodes.get("call")?.targetWorkflowId);
+  const stickyCanvas = wide && Platform.select({ web: { position: "sticky", top: 12 } as unknown as ViewStyle });
   const updateStep = (next: Step) => edit({
     ...workflow, steps: workflow.steps.map(node => node.stage === next.stage ? next : node),
   });
@@ -65,7 +221,7 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
   return (
     <View style={wide ? styles.split : styles.stack}>
       <View style={[{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel,
-        overflow: "hidden" }, wide && { flex: 1, minWidth: 0 }]}>
+        overflow: "hidden" }, wide && { flex: 1, minWidth: 0 }, stickyCanvas]}>
         <View style={[styles.row, { paddingHorizontal: 14, paddingVertical: 10, justifyContent: "space-between",
           borderBottomWidth: 1, borderColor: colors.border }]}>
           <View style={[styles.row, { flexShrink: 1 }]}>
@@ -91,7 +247,7 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
           <Text style={styles.muted}>{nodes.ordered.filter(node => node.enabled).length} / {nodes.ordered.length} steps enabled</Text>
         </View>
       </View>
-      <View style={[styles.stack, wide && { width: 246 }]}>
+      <View style={[styles.stack, wide && { width: 320 }]}>
         {step ? (
           <View style={styles.section}>
             <View style={{ gap: 6 }}>
@@ -101,6 +257,11 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
                 <Text style={[styles.heading, { flexShrink: 1 }]}>{stageLabel(step.stage, workflow.kind)}</Text>
               </View>
             </View>
+            <Text style={styles.muted}>{workflow.kind !== "default" && step.stage === "fix"
+              ? "Ask an agent to fix failed CI jobs, then commit, push, and check the next run."
+              : workflow.kind !== "default" && step.stage === "review"
+                ? "Ask an agent to review before each push and gather findings before a CI repair."
+                : stepDescriptions[step.stage]}</Text>
             <Toggle label="Step enabled" value={step.enabled} edit={enabled => updateStep({ ...step, enabled })} />
             {step.stage === "call" && <>
               <Text style={styles.muted}>Workflow to call after this one succeeds</Text>
@@ -120,6 +281,8 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
                 empty="Add an agent in Library." change={agentId => updateStep({ ...step, agentId })} />
               {step.agentId && !step.enabled && <Action label="Detach agent" onPress={() => updateStep({ ...step, agentId: null })} />}
             </>}
+            {step.stage === "implement" && <IfChecks checks={step.ifChecks ?? []} workflow={workflow}
+              hooks={catalog.hooks} workspace={workspace} hostId={hostId} edit={ifChecks => updateStep({ ...step, ifChecks })} />}
             {commandStages.has(step.stage) && <>
               {step.commands.map((item, index) => (
                 <View key={index} style={styles.section}>
@@ -220,7 +383,9 @@ export function Library({ catalog, edit, cwd, wide }: {
     ? catalog.workflows.flatMap(flow => flow.steps.filter(node => node.agentId === id).map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`))
     : selectedSkill ? agents.filter(agent => id !== null && agent.skills.includes(id)).map(agent => agent.name)
       : selectedHook ? catalog.workflows.flatMap(flow => flow.steps
-        .filter(node => id !== null && [...node.before, ...node.after].includes(id)).map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`))
+        .filter(node => id !== null && ([...node.before, ...node.after].includes(id) ||
+          node.ifChecks?.some(check => [...check.before, ...check.after].includes(id))))
+        .map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`))
         : [];
   const updateAgent = (next: Agent) => edit({ ...catalog, agents: replace(agents, next) });
   const updateSkill = (next: Skill) => edit({ ...catalog, skills: replace(skills, next) });

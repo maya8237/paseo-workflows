@@ -31,16 +31,25 @@ const command = z.object({
   args: z.array(z.string().max(4000)).max(80),
   timeoutSeconds: z.number().int().min(1).max(1800),
 });
-const skill = named.extend({ instructions: z.string().trim().min(1).max(16000) });
-const agent = named.extend({
+export const skill = named.extend({ instructions: z.string().trim().min(1).max(16000) });
+export const agent = named.extend({
   provider: z.string().trim().min(1).max(250),
   mode: z.string().trim().max(250),
   instructions: z.string().max(8000),
   skills: z.array(id).max(20),
   includeProviderSkills: z.boolean().optional(),
 });
-const hook = named.extend({ enabled: z.boolean(), command });
-const step = z.object({
+export const hook = named.extend({ enabled: z.boolean(), command });
+export const ifCheck = named.extend({
+  enabled: z.boolean(),
+  allowFailure: z.boolean(),
+  instructions: z.string().trim().max(8000).optional(),
+  before: z.array(id).max(20),
+  after: z.array(id).max(20),
+  command,
+});
+export type IfCheck = z.infer<typeof ifCheck>;
+export const step = z.object({
   stage: z.enum(stages),
   enabled: z.boolean(),
   agentId: id.nullable(),
@@ -48,8 +57,9 @@ const step = z.object({
   before: z.array(id).max(20),
   after: z.array(id).max(20),
   commands: z.array(command).max(20),
+  ifChecks: z.array(ifCheck).max(20).optional(),
 });
-const workflow = named.extend({
+export const workflow = named.extend({
   kind: z.enum(["default", "gitlab", "github"]),
   projectId: z.string().min(1).max(512).optional(),
   enabled: z.boolean(),
@@ -193,6 +203,14 @@ export function catalogIssue(catalog: Catalog) {
       }
       if ([...node.before, ...node.after].some(ref => !catalog.hooks.some(hook => hook.id === ref))) {
         return `${item.name} → ${stageLabel(node.stage, item.kind)} references a missing hook.`;
+      }
+      const checks = node.ifChecks ?? [];
+      if (checks.length && node.stage !== "implement") return `${item.name} can only add If checks to Implement.`;
+      if (new Set(checks.map(check => check.id)).size !== checks.length) return "Each If check needs a unique ID.";
+      for (const check of checks) {
+        if ([...check.before, ...check.after].some(ref => !catalog.hooks.some(hook => hook.id === ref))) {
+          return `If "${check.name}" in ${item.name} references a missing hook.`;
+        }
       }
     }
     const on = nodes.enabled;

@@ -21,7 +21,7 @@ Choose **Workflows** in the Paseo sidebar to see active and recent runs across t
 - **Save changes** writes the draft to Paseo host settings. Select **New run** to choose a project or enter an absolute directory path on the host. Git runs default to **New worktree** from the selected checkout’s current commit. Choose **Current checkout** to use an existing branch or worktree. Commit messages are generated automatically. You can override the PR or MR title in **Delivery options**.
 - Commands take an executable, one argument per line, and a timeout. Hooks run before or after the workflow step that references them. An unsuccessful hook stops the run. Review hook and check commands before enabling them.
 
-To declutter the Editor and Run pickers, open a workflow’s **Workflow settings**, turn on **Hide from workflow picker**, and save. **Show hidden** reveals hidden workflows so you can still edit or run them. Enabled hidden workflows remain callable.
+Select a node in **Editor** to see what it does and to configure its options under **Step Settings**. To declutter the Editor and Run pickers, open a workflow’s **Workflow settings**, turn on **Hide from workflow picker**, and save. **Show hidden** reveals hidden workflows so you can still edit or run them. Enabled hidden workflows remain callable.
 
 ## Skills
 
@@ -30,6 +30,12 @@ In an agent’s settings, enable **Include all provider skills** to discover the
 ## Watch and customize agents
 
 When setting up a run, choose an agent under **Customize agents for this run** to change its model, provider, mode, instructions, or skill settings for that launch. The library keeps its saved settings.
+
+## Manage workflows from Paseo chat
+
+Open a chat in Paseo with a provider that supports Paseo tools, such as Claude Code. Ask it to add a workflow, change its steps and If checks, manage agents, skills and hooks, or start, inspect, and stop a run. For example, ask it to add an If check for `npm run lint` after Implement, then execute the check in the current workspace.
+
+Paseo supplies these tools through its built-in MCP. The editor and agent tools share the host library, and each edit checks the library’s revision before saving. In **Plugin Settings → Paseo Workflows → Agent tools**, use **Allow agents to manage workflows** to control access for interactive chats across projects on this host. Open a new chat after enabling the setting to load the tools.
 
 Once the run creates an agent, choose **Open chat** under **Active agents** to follow its live output, handle permission requests, or steer using the controls available for its provider. If a turn stops or fails, the run waits. Use **Continue in chat** to adjust the agent or send new instructions. The workflow moves on after a successful turn in that same chat. Use **Stop run** to cancel the whole run. Select a run to see its timeline, CI job statuses, and earlier agent chats. Expand **Technical details** to see checkout paths and diagnostic output.
 
@@ -45,12 +51,22 @@ Set a task when starting a run and configure your lint, test, or build commands 
 
 Default requires a clean working tree in **Current checkout** mode. **New worktree** keeps edits in a separate checkout that you can inspect after the run. In a plain folder, Default edits the selected folder in place. Turn off Commit and other Git delivery steps before launching there.
 
+### If checks
+
+Select **Implement** in the Editor and choose **Add If**. Set a command such as `npm run lint`, with optional instructions for the Implementer and hooks before or after the check. Exit code 0 takes the True path. A required check that returns False sends the command output back to the same Implementer chat. After each reply, the workflow runs the If checks again in the same checkout. The run advances when the required checks pass. Enable **Allow failure** to record a failed check and continue.
+
+Use **Execute step** to try one If check from a saved workflow. Choose a Git checkout for the trial. The plugin runs the draft command and its saved hooks once in a temporary worktree at the selected checkout’s HEAD and shows the result. It cleans up the worktree after the trial. Install any command prerequisites through the check’s hooks if needed.
+
 ## PR and MR repair
 
-Start **GitHub PR Repair** or **GitLab MR Repair** on its own, or call it after a push from Default. For an existing PR or MR, choose **Current checkout** on its branch. Configure Git credentials on the daemon and set the matching API token in the daemon environment.
+Start **GitHub PR Repair** or **GitLab MR Repair** on its own, or call it after a push from Default. For an existing PR or MR, choose **Current checkout** on its branch.
 
-- **GitHub.com** uses `GITHUB_TOKEN` or `GH_TOKEN`. A fine-grained token needs **Actions: Read** to watch jobs and **Pull requests: Read and write** to open a PR. **Checks: Read** lets repair agents receive check annotations along with failed step names, job links, and available log excerpts.
-- **GitLab** uses `GITLAB_TOKEN`. Give the token access to CI and merge requests and use the `api` scope for MR creation. For a self-managed instance, set `GITLAB_HOST` to its HTTPS hostname and port if needed.
+Under **Plugin Settings → Paseo Workflows → Integrations**, turn GitHub or GitLab on or off for new runs on that host. Both start enabled. Disabled integrations block their dedicated workflows and any Default run that would deliver to that provider. Local-only Default runs still work.
+
+The same screen shows whether the daemon has credentials for each provider. Paseo Workflows uses the GitHub or GitLab CLI login on the host when standard token variables are unset. Token variables can be set in the environment of the process that launches the Paseo daemon. Restart the daemon after changing those variables. Git pushes use the host’s Git credentials.
+
+- **GitHub.com** checks `GH_TOKEN`, `GITHUB_TOKEN`, the saved `gh` login, then `GITHUB_PERSONAL_ACCESS_TOKEN`. A fine-grained token needs **Actions: Read** to watch jobs and **Pull requests: Read and write** to open a PR. **Checks: Read** lets repair agents receive check annotations along with failed step names, job links, and available log excerpts.
+- **GitLab** checks `GITLAB_TOKEN`, `OAUTH_TOKEN`, `GITLAB_ACCESS_TOKEN`, the saved `glab` login, then `GITLAB_PERSONAL_ACCESS_TOKEN`. Give the token access to CI and merge requests and use the `api` scope for MR creation. For a self-managed instance, sign in with `glab` on that hostname, or set `GITLAB_HOST` when using an environment token.
 
 **Branch from default** creates a feature branch before committing, pushing, or opening a PR or MR from the default branch. **Code review** runs the configured Paseo reviewer before each push and each repair. Each push requires an explicit approval when review is enabled.
 
@@ -61,6 +77,8 @@ When a workflow opens or reuses a request, it updates a **Changes pushed by Pase
 Turn on **Fix findings** to enable automatic repair with the configured Paseo agent. It requires **Commit**, **Push**, and **Watch CI jobs**. The agent’s changes are committed, reviewed, pushed, and checked again. A job that disappears after a failed round remains required. The run stops when the requested jobs pass, a limit is reached, a stage fails, or you stop it.
 
 Workflow settings and recent run history persist across restarts. The host retains up to 100 recent runs, including activity and links. A reload or restart interrupts active runs.
+
+Use **Resume run** to continue a cancelled run with a saved checkpoint. Paseo reuses the original checkout and run inputs. Completed workflow stages and recorded pushes are skipped when the saved checkout still matches them. An interrupted command or agent stage may run again. Resume requires the same saved workflow and resources.
 
 ## Data and access
 

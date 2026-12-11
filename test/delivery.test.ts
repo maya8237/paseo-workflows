@@ -13,6 +13,7 @@ import { git } from "../server/git";
 import { assessJobs } from "../server/gitlab";
 import { createRunHistory } from "../server/run-history";
 import { createWorkflowRuns } from "../server/runs";
+import { forgeToken } from "../server/forge";
 
 const signal = new AbortController().signal;
 const options: DeliveryOptions = {
@@ -20,6 +21,26 @@ const options: DeliveryOptions = {
   commit: true, push: true, mergeRequest: true, branchFromDefault: true,
   watch: true, repair: true, review: true, maxFixes: 1,
 };
+
+test("forge credentials prefer native CLI sign-ins over personal access token aliases", { skip: process.platform === "win32" }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), "paseo-forge-auth-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "gh"), "#!/bin/sh\nprintf '%s\\n' 'github-cli-fixture'\n", { mode: 0o700 });
+  await writeFile(join(directory, "glab"),
+    "#!/bin/sh\n[ \"$4\" = gitlab.com ] || exit 1\nprintf '%s\\n' 'Token found in keyring: gitlab-cli-fixture' >&2\n", { mode: 0o700 });
+  for (const [key, value] of Object.entries({
+    PATH: directory, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, GITLAB_TOKEN: undefined,
+    OAUTH_TOKEN: undefined, GITLAB_ACCESS_TOKEN: undefined,
+    GITHUB_PERSONAL_ACCESS_TOKEN: "github-pat-fixture", GITLAB_PERSONAL_ACCESS_TOKEN: "gitlab-pat-fixture",
+  })) {
+    const old = process.env[key];
+    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  assert.deepEqual(await forgeToken("github", "github.com"), { token: "github-cli-fixture", bearer: true });
+  assert.deepEqual(await forgeToken("gitlab", "gitlab.com"), { token: "gitlab-cli-fixture", bearer: true });
+  assert.equal(await forgeToken("gitlab", "other.example", signal, false), undefined);
+});
 
 async function checkout(t: TestContext, remoteUrl: string) {
   const parent = await mkdtemp(join(tmpdir(), "paseo-delivery-test-"));
@@ -43,7 +64,9 @@ async function checkout(t: TestContext, remoteUrl: string) {
   const script = join(parent, "ssh.cjs");
   await writeFile(script, `
     const { spawnSync } = require("node:child_process");
-    if (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || process.env.GITLAB_TOKEN) process.exit(2);
+    if (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_PERSONAL_ACCESS_TOKEN ||
+      process.env.GITLAB_TOKEN || process.env.GITLAB_PERSONAL_ACCESS_TOKEN ||
+      process.env.OAUTH_TOKEN || process.env.GITLAB_ACCESS_TOKEN) process.exit(2);
     const command = process.argv.find(value => /^git-(upload|receive)-pack /.test(value));
     if (!command) process.exit(2);
     const [, kind] = command.match(/^git-(upload|receive)-pack /);
@@ -52,7 +75,10 @@ async function checkout(t: TestContext, remoteUrl: string) {
   `);
   const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
   const env = {
-    GITHUB_TOKEN: "fixture", GITLAB_TOKEN: "fixture", GITLAB_HOST: "gitlab.com",
+    GITHUB_TOKEN: "fixture", GH_TOKEN: "fixture", GITHUB_PERSONAL_ACCESS_TOKEN: "github-pat-fixture",
+    GITLAB_TOKEN: "fixture", GITLAB_PERSONAL_ACCESS_TOKEN: "gitlab-pat-fixture", GITLAB_HOST: "gitlab.com",
+    OAUTH_TOKEN: "", GITLAB_ACCESS_TOKEN: "",
+    GH_CONFIG_DIR: join(parent, "gh-config"), GLAB_CONFIG_DIR: join(parent, "glab-config"),
     GIT_SSH_COMMAND: `${quote(process.execPath)} ${quote(script)}`, GIT_SSH_VARIANT: "simple",
   };
   for (const [key, value] of Object.entries(env)) {
@@ -66,6 +92,9 @@ async function checkout(t: TestContext, remoteUrl: string) {
 
 test("the main workflow pushes before the PR workflow opens the PR and repairs selected CI jobs", async t => {
   const { base, cwd, g, remote, signedLog, source } = await checkout(t, "git@github.com:team/project.git");
+  delete process.env.GITHUB_TOKEN;
+  delete process.env.GH_TOKEN;
+  let token = "github-pat-fixture";
   const events: string[] = [];
   const shas: string[] = [];
   const pr = { number: 7, html_url: "https://github.com/team/project/pull/7" };
@@ -81,7 +110,7 @@ test("the main workflow pushes before the PR workflow opens the PR and repairs s
       return new Response("Build diagnostic from the job log");
     }
     assert.equal(url.origin, "https://api.github.com");
-    assert.equal(headers.get("authorization"), "Bearer fixture");
+    assert.equal(headers.get("authorization"), `Bearer ${token}`);
     const path = url.pathname.slice("/repos/team/project".length);
     if (!path) return Response.json({ default_branch: "main" });
     if (path === "/pulls" && init?.method === "POST") {
@@ -128,7 +157,7 @@ test("the main workflow pushes before the PR workflow opens the PR and repairs s
     throw new Error(`Unexpected GitHub request ${path}`);
   });
   const hooks = {
-    signal, log: () => {}, urls: () => {},
+    signal, integrations: { github: true, gitlab: false }, log: () => {}, urls: () => {},
     agent: async (kind: "fix" | "review", prompt: string) => {
       if (kind === "review") {
         events.push(prompt.includes("purpose: push") ? "review push" : "review fix");
@@ -158,6 +187,9 @@ test("the main workflow pushes before the PR workflow opens the PR and repairs s
   assert.ok(updates[1].startsWith("Reviewer notes.\n\n- [ ] Verify the fixture."));
   assert.equal(updates[1].match(/paseo-workflows:description:start/g)?.length, 1);
 
+  process.env.GITHUB_TOKEN = "fixture";
+  process.env.GH_TOKEN = "gh-fixture";
+  token = "gh-fixture";
   await runDelivery(cwd, "github", { ...options, commit: false, push: false, watch: false, repair: false }, hooks);
   assert.equal(requests, 1);
   assert.equal(updates.length, 2);
@@ -165,6 +197,8 @@ test("the main workflow pushes before the PR workflow opens the PR and repairs s
 
 test("an existing GitLab MR receives only pushed changes and can opt out of updates", async t => {
   const { cwd, remote, g } = await checkout(t, "git@gitlab.com:team/project.git");
+  delete process.env.GITLAB_TOKEN;
+  let token = "gitlab-pat-fixture";
   await g("switch", "-c", "existing-mr");
   const branch = "refs/heads/existing-mr";
   const notes = "Keep these release notes.\r\n\r\n- [ ] Check rollout.";
@@ -173,6 +207,7 @@ test("an existing GitLab MR receives only pushed changes and can opt out of upda
   t.mock.method(globalThis, "fetch", async (input: URL, init?: RequestInit) => {
     const url = new URL(input);
     assert.equal(url.origin, "https://gitlab.com");
+    assert.equal(new Headers(init?.headers).get("PRIVATE-TOKEN"), token);
     const path = url.pathname.slice("/api/v4/projects/team%2Fproject".length);
     if (!path) return Response.json({ default_branch: "main" });
     if (path === "/merge_requests") {
@@ -201,6 +236,8 @@ test("an existing GitLab MR receives only pushed changes and can opt out of upda
   assert.match(description, /source\.txt/);
   assert.match(description, /Update the fixture/);
   assert.doesNotMatch(description, /local-only\.md/);
+  process.env.GITLAB_TOKEN = "fixture";
+  token = "fixture";
   await runDelivery(cwd, "gitlab", { ...settings, commit: false, updateDescription: false }, hooks);
   assert.equal(writes, 1);
 });
@@ -254,6 +291,42 @@ test("project workflows can call global workflows or workflows in the same proje
   assert.match(workflowLaunchIssue(chain) ?? "", /Enable Push/);
   workflowNodes(global).get("push")!.enabled = true;
   assert.equal(workflowLaunchIssue(chain), undefined);
+});
+
+test("integration switches block dedicated, chained, and inferred delivery while allowing local commits", async t => {
+  const { cwd, g, base } = await checkout(t, "git@github.com:team/project.git");
+  t.mock.method(globalThis, "fetch", () => assert.fail("A blocked or local-only run made an API request."));
+  const catalog = workflowLibrary.schema.parse({});
+  const workflow = catalog.workflows[0];
+  for (const step of workflow.steps) step.enabled = step.stage === "commit" || step.stage === "push";
+  const input = runInput.parse({
+    target: { kind: "directory", path: cwd }, checkoutMode: "current", workflowId: workflow.id,
+    objective: "Check integration settings", remote: "origin", jobs: [], waitMinutes: 1,
+  });
+  const context = { paseo: {} } as PluginHandlerContext;
+  const runs = createWorkflowRuns(createRunHistory(join(cwd, "..")));
+  t.after(runs.dispose);
+  const githubOff = { github: false, gitlab: true };
+  const gitlabOff = { github: true, gitlab: false };
+  await assert.rejects(runs.start({ ...input, workflowId: "github-pr-repair" }, catalog, context, githubOff),
+    /GitHub integration is off/);
+  await assert.rejects(runs.start({ ...input, workflowId: "gitlab-mr-repair" }, catalog, context, gitlabOff),
+    /GitLab integration is off/);
+  await assert.rejects(runs.start(input, catalog, context, githubOff), /GitHub integration is off/);
+  await assert.rejects(runDelivery(cwd, "default", options, { signal, integrations: githubOff, log: () => {},
+    urls: () => {}, agent: async () => assert.fail("A blocked run launched an agent.") }), /GitHub integration is off/);
+  workflow.steps.push({ stage: "call", enabled: true, agentId: null, targetWorkflowId: "gitlab-mr-repair",
+    before: [], after: [], commands: [] });
+  await assert.rejects(runs.start(input, catalog, context, gitlabOff), /GitLab integration is off/);
+  assert.equal(await g("rev-parse", "HEAD"), base);
+  assert.equal((await runs.read()).runs.length, 0);
+
+  const local = await runDelivery(cwd, "default",
+    { ...options, push: false, mergeRequest: false, branchFromDefault: false, watch: false, repair: false },
+    { signal, integrations: { github: false, gitlab: false }, log: () => {}, urls: () => {},
+      agent: async () => assert.fail("A local commit launched a delivery agent.") });
+  assert.equal(local.pushed, undefined);
+  assert.notEqual(await g("rev-parse", "HEAD"), base);
 });
 
 test("runs default to a worktree, can use the current checkout, and share a persistent history", async t => {
@@ -319,6 +392,58 @@ test("runs default to a worktree, can use the current checkout, and share a pers
   await restarted.dispose();
 });
 
+test("a cancelled run resumes its saved delivery checkpoint in the same worktree after reload", async t => {
+  const { cwd, g } = await checkout(t, "git@gitlab.com:team/project.git");
+  const home = join(cwd, "..");
+  const started = join(home, "commit-hook-started");
+  const allow = join(home, "continue");
+  const count = join(home, "verified");
+  const catalog = workflowLibrary.schema.parse({});
+  const workflow = catalog.workflows[0];
+  workflow.steps = [
+    { stage: "check", enabled: true, agentId: null, before: [], after: [],
+      commands: [{ executable: process.execPath, timeoutSeconds: 10, args: ["-e",
+        "const fs = require('node:fs'); fs.appendFileSync(process.argv[1], 'checked\\n'); fs.writeFileSync('feature.md','done');", count] }] },
+    { stage: "commit", enabled: true, agentId: null, before: ["hold-commit"], after: [], commands: [] },
+  ];
+  catalog.hooks.push({ id: "hold-commit", name: "Hold commit", enabled: true,
+    command: { executable: process.execPath, timeoutSeconds: 30, args: ["-e",
+      "const fs = require('node:fs'); if (!fs.existsSync(process.argv[1])) { fs.writeFileSync(process.argv[2],'started'); setTimeout(() => {}, 25000); }",
+      allow, started] } });
+  const context = { paseo: {} } as PluginHandlerContext;
+  const input = runInput.parse({ workflowId: workflow.id, target: { kind: "directory", path: cwd },
+    objective: "Resume from a checkpoint", remote: "origin", jobs: [], waitMinutes: 1 });
+  const waitUntil = async (check: () => Promise<boolean>) => {
+    const deadline = Date.now() + 5000;
+    while (!await check()) {
+      if (Date.now() >= deadline) assert.fail("Timed out waiting for the workflow.");
+      await pause(20);
+    }
+  };
+  const runs = createWorkflowRuns(createRunHistory(home));
+  t.after(runs.dispose);
+  const base = await g("rev-parse", "HEAD");
+  const first = await runs.start(input, catalog, context);
+  await waitUntil(async () => (await readFile(started, "utf8").catch(() => "")) === "started");
+  runs.stop(first.id);
+  await waitUntil(async () => (await runs.read(first.id)).selected?.phase === "cancelled");
+  const cancelled = (await runs.read(first.id)).selected;
+  assert.ok(cancelled?.canResume);
+  assert.ok(cancelled.checkout);
+  t.after(() => rm(join(cancelled.checkout!, ".."), { recursive: true, force: true }));
+  await runs.dispose();
+  await writeFile(allow, "");
+  const restarted = createWorkflowRuns(createRunHistory(home));
+  t.after(restarted.dispose);
+  const resumed = await restarted.resume(first.id, catalog, context);
+  assert.equal(resumed.id, first.id);
+  assert.equal(resumed.checkout, cancelled.checkout);
+  await waitUntil(async () => (await restarted.read(first.id)).selected?.phase === "succeeded");
+  assert.equal(await readFile(count, "utf8"), "checked\n");
+  assert.equal(await git(resumed.checkout!, signal, "show", "HEAD:feature.md"), "done");
+  assert.equal(await g("rev-parse", "HEAD"), base);
+});
+
 test("a stopped or failed agent can continue in the same chat, and a paused run can be cancelled", async t => {
   const directory = await mkdtemp(join(tmpdir(), "paseo-continue-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -367,8 +492,10 @@ test("a stopped or failed agent can continue in the same chat, and a paused run 
   };
   const context = { paseo: { workspaces: { create: async () => ({
     directory: work,
-    agents: { create: async ({ config }: PaseoWorkspaceAgentCreateOptions) => {
+    agents: { create: async ({ config, env }: PaseoWorkspaceAgentCreateOptions) => {
       assert.deepEqual(config, { provider: "codex/test", modeId: "auto", options: { sandbox_mode: "read-only" } });
+      assert.equal(env?.GITHUB_PERSONAL_ACCESS_TOKEN, "");
+      assert.equal(env?.GITLAB_PERSONAL_ACCESS_TOKEN, "");
       created++;
       return mockAgent;
     } },

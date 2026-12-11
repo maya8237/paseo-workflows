@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Linking, Pressable, Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { isActiveRun, isPausedRun, read, stop, type RunFeed, type RunSummary, type Status } from "../shared/workflow";
+import { isActiveRun, isPausedRun, read, resume, stop, type RunFeed, type RunSummary, type Status } from "../shared/workflow";
 import { AgentChats } from "./run-agents";
 import { elapsedTime, RunActivity, RunJobs } from "./run-activity";
 import { Action, Section } from "./controls";
@@ -70,6 +70,7 @@ export function Runs({ runId, choose, openAgent, newRun, wide }: {
   const { colors, styles } = useWorkflowTheme();
   const readRuns = useRpc(read);
   const stopRun = useRpc(stop);
+  const resumeRun = useRpc(resume);
   const [feed, setFeed] = useState<RunFeed | null>(null);
   const [error, setError] = useState("");
   const [stopping, setStopping] = useState(false);
@@ -96,11 +97,11 @@ export function Runs({ runId, choose, openAgent, newRun, wide }: {
   }, [readRuns, runId, refreshKey, choose]);
 
   const run = feed?.selected;
-  const stopSelected = async () => {
+  const updateSelected = async (action: "stop" | "resume") => {
     if (!run || stopping) return;
     setStopping(true);
     try {
-      await stopRun({ runId: run.id });
+      await (action === "stop" ? stopRun : resumeRun)({ runId: run.id });
       refresh(key => key + 1);
     } catch (problem) {
       setError(String(problem));
@@ -140,7 +141,9 @@ export function Runs({ runId, choose, openAgent, newRun, wide }: {
               icon="GitPullRequest" onPress={() => link(run.mergeRequestUrl!)} />}
             {run.pipelineUrl && <Action label="Open CI run" icon="ExternalLink" onPress={() => link(run.pipelineUrl!)} />}
             {isActiveRun(run) && <Action label="Stop run" icon="Square" disabled={stopping || run.phase === "stopping"}
-              onPress={() => void stopSelected()} />}
+              onPress={() => void updateSelected("stop")} />}
+            {run.phase === "cancelled" && run.canResume && <Action label="Resume run" icon="Play" primary disabled={stopping}
+              onPress={() => void updateSelected("resume")} />}
           </View>
         </Section>
         {run.agents.length > 0 && <AgentChats key={run.id} agents={run.agents} waitingForAgent={isPausedRun(run)} open={openAgent} />}

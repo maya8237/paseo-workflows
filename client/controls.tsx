@@ -16,10 +16,10 @@ export function Action({ label, onPress, active, primary, disabled, icon, quiet,
       style={({ pressed }) => [focus, {
         borderRadius: 8, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 7, minHeight: 34,
         backgroundColor: primary ? colors.primary : active || pressed ? colors.accentSoft : quiet ? "transparent" : colors.panel,
-        borderColor: active ? colors.accent : primary ? colors.primary : quiet ? "transparent" : colors.border,
+        borderColor: active ? colors.accent : primary ? colors.control : quiet ? "transparent" : colors.border,
         opacity: disabled ? 0.45 : 1, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center",
       }]}>
-      {icon && <Icon name={icon} size={14} color={active && !primary ? colors.accent : color} />}
+      {icon && <Icon name={icon} size={14} color={color} />}
       <Text style={{ color, fontSize: 12, fontWeight: "600", flexShrink: 1 }}>{label}</Text>
     </Pressable>
   );
@@ -55,15 +55,26 @@ export function Choices({ items, selected, change, empty }: {
     : <Text style={styles.muted}>{empty}</Text>}</View>;
 }
 
-export function Toggle({ label, value, edit }: { label: string; value: boolean; edit: (value: boolean) => void }) {
+type ToggleProps = { label: string; value: boolean; edit: (value: boolean) => void; disabled?: boolean };
+
+export function ToggleControl({ label, value, edit, disabled }: ToggleProps) {
   const { styles, colors, focus } = useWorkflowTheme();
-  const thumb = colors.onPrimary;
+  const thumb = colors.switchThumb;
   const webColors = Platform.select({ web: { activeThumbColor: thumb } });
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+    <Text aria-hidden style={styles.muted}>{value ? "On" : "Off"}</Text>
+    <Switch {...webColors} accessibilityLabel={label} value={value} onValueChange={edit} disabled={disabled}
+      style={focus} trackColor={{ false: colors.switchOff, true: colors.switchOn }}
+      ios_backgroundColor={colors.switchOff} thumbColor={thumb} />
+  </View>;
+}
+
+export function Toggle(props: ToggleProps) {
+  const { styles } = useWorkflowTheme();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-      <Text style={[styles.body, { flexShrink: 1 }]}>{label}</Text>
-      <Switch {...webColors} accessibilityLabel={label} value={value} onValueChange={edit}
-        style={focus} trackColor={{ false: colors.control, true: colors.accent }} thumbColor={thumb} />
+      <Text style={[styles.body, { flexShrink: 1 }]}>{props.label}</Text>
+      <ToggleControl {...props} />
     </View>
   );
 }

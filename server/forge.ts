@@ -1,4 +1,5 @@
 import type { DeliveryOptions, RunJob } from "../shared/workflow";
+import { forges, type Forge } from "../shared/integrations";
 
 export type ChangeRequest = { number: number; label: string; url: string };
 export type FailedCheck = { name: string; url: string; diagnostics: () => Promise<string> };
@@ -31,7 +32,32 @@ export function jobPhase(state: string, completed = false): RunJob["phase"] {
   }
 }
 
-export const withoutForgeTokens = { GITLAB_TOKEN: undefined, GITHUB_TOKEN: undefined, GH_TOKEN: undefined };
+export function forgeTokenEnvironment<T extends string | undefined>(replacement: T): Record<string, T> {
+  return Object.fromEntries(Object.values(forges).flatMap(({ tokenVariables }) =>
+    tokenVariables.map(name => [name, replacement])));
+}
+
+export const withoutForgeTokens = forgeTokenEnvironment(undefined);
+
+export async function forgeToken(forge: Forge, host: string, signal?: AbortSignal, allowEnvironment = true) {
+  const { cli, tokenVariables } = forges[forge];
+  const native = allowEnvironment && tokenVariables.slice(0, -1).find(key => process.env[key]);
+  if (native) return { token: process.env[native]!, bearer: native === "OAUTH_TOKEN" };
+  try {
+    const args = forge === "github" ? ["auth", "token", "--hostname", host] : ["auth", "status", "--hostname", host, "--show-token"];
+    const { stdout, stderr } = await execCommand(cli, args, {
+      shell: false, timeout: 10_000, maxBuffer: 128 * 1024, signal,
+      env: { ...process.env, ...withoutForgeTokens, NO_COLOR: "1", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
+    });
+    const token = forge === "github" ? stdout.trim()
+      : `${stdout}\n${stderr}`.match(/\bToken(?: found in [^:\r\n]+)?:\s+(\S+)\s*$/m)?.[1];
+    if (token && /^[a-zA-Z0-9._-]+$/.test(token)) return { token, bearer: true };
+  } catch {
+    signal?.throwIfAborted();
+  }
+  const fallback = allowEnvironment ? process.env[tokenVariables.at(-1)!] : undefined;
+  if (fallback) return { token: fallback, bearer: false };
+}
 
 export function remoteProject(remote: string) {
   const scp = remote.match(/^(?:[^@/:]+@)?([^/:]+):([^/].+)$/);
@@ -65,3 +91,4 @@ export async function readLogTail(response: Response) {
     await reader.cancel();
   }
 }
+import { execCommand } from "@getpaseo/plugin/server";

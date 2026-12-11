@@ -1,7 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { Agent } from "../shared/builder";
+import { workflowRunAgentLabel } from "../shared/catalog";
 import type { RunAgent } from "../shared/workflow";
+import { forgeTokenEnvironment } from "./forge";
 
 type Workspace = ReturnType<PluginHandlerContext["paseo"]["workspaces"]["ref"]>;
 type Providers = PluginHandlerContext["paseo"]["providers"];
@@ -24,6 +26,7 @@ export async function runWorkflowAgent(
   workspace: Workspace, providers: Providers, config: Agent, prompt: string, title: string, signal: AbortSignal,
   update: (phase: RunAgent["phase"], id: string, detail?: string) => void,
   log: (message: string) => void,
+  afterTurn?: (message: string) => Promise<string | undefined>,
 ) {
   signal.throwIfAborted();
   let provider = config.provider;
@@ -44,7 +47,8 @@ export async function runWorkflowAgent(
         ? { modeId: "auto", options: { sandbox_mode: "read-only" } }
         : config.mode ? { modeId: config.mode } : {}),
     },
-    env: { GITLAB_TOKEN: "", GITHUB_TOKEN: "", GH_TOKEN: "" }, background: false,
+    env: forgeTokenEnvironment(""), background: false,
+    labels: { [workflowRunAgentLabel]: "true" },
   });
   let settled = false;
   let turn = 0;
@@ -63,7 +67,8 @@ export async function runWorkflowAgent(
     if (lifetime.aborted) return;
     pausedTurn = turn;
     settled = true;
-    update(phase, agent.id, detail);
+    const authError = phase === "failed" && provider.startsWith("codex/") && /401 Unauthorized|missing bearer/i.test(detail ?? "");
+    update(phase, agent.id, authError ? "Codex authentication failed. Sign in to Codex on the Paseo host, then send a new message in this chat." : detail);
     log(`${config.name} ${phase}. Waiting for a new message in its Paseo chat.`);
   };
 
@@ -101,7 +106,7 @@ export async function runWorkflowAgent(
         : "";
       prompt += `\n\n${guidance}${listing}`;
     }
-    let sendPrompt = true;
+    let nextPrompt: string | undefined = prompt;
     for (;;) {
       while (turn <= pausedTurn) {
         await wait(new Promise<void>(resolve => { resume = resolve; }));
@@ -112,10 +117,14 @@ export async function runWorkflowAgent(
       update("running", agent.id);
       settled = false;
       const deadline = Date.now() + turnTimeout;
-      const starting = sendPrompt;
-      sendPrompt = false;
+      const outgoing = nextPrompt;
+      nextPrompt = undefined;
+      let message: string;
+      let completedTurn: number;
       try {
-        let result = await wait(starting ? agent.run(prompt, { timeoutMs: turnTimeout }) : agent.waitForFinish(turnTimeout));
+        let result = await wait(outgoing !== undefined
+          ? agent.run(outgoing, { timeoutMs: turnTimeout })
+          : agent.waitForFinish(turnTimeout));
         while (result.status === "permission" && pausedTurn < 0) {
           update("permission", agent.id);
           log(`${config.name} is waiting for approval in its Paseo chat.`);
@@ -136,22 +145,45 @@ export async function runWorkflowAgent(
         if (result.status !== "idle" || !result.lastMessage?.trim()) {
           throw new Error(result.error || (result.status === "timeout" ? "This turn timed out." : "The agent returned no response."));
         }
+        message = result.lastMessage;
+        completedTurn = turn;
         if (result.final?.backgroundWork?.count) {
           const work = await wait(agent.backgroundWork.list());
           await wait(Promise.all(work.map(item => agent.backgroundWork.stop(item))));
         }
-        if (pausedTurn >= 0) continue;
-        lifetime.throwIfAborted();
-        settled = true;
-        update("finished", agent.id);
-        return result.lastMessage;
       } catch (error) {
         lifetime.throwIfAborted();
         if (pausedTurn < 0) pause("failed", error instanceof Error ? error.message : String(error));
+        continue;
       }
+      if (pausedTurn >= 0 || turn !== completedTurn) continue;
+      lifetime.throwIfAborted();
+      if (afterTurn) {
+        // Wait for checkout commands to settle before the run releases its checkout on stop.
+        let followUp: string | undefined;
+        try {
+          followUp = await afterTurn(message);
+        } catch (error) {
+          if (!lifetime.aborted && pausedTurn < 0 && turn === completedTurn) {
+            settled = true;
+            update("finished", agent.id);
+          }
+          throw error;
+        }
+        lifetime.throwIfAborted();
+        if (pausedTurn >= 0 || turn !== completedTurn) continue;
+        if (followUp !== undefined) {
+          nextPrompt = followUp;
+          continue;
+        }
+      }
+      settled = true;
+      update("finished", agent.id);
+      return message;
     }
   } catch (error) {
-    update(signal.aborted ? "stopped" : "failed", agent.id, signal.aborted ? undefined : String(error));
+    if (signal.aborted) update("stopped", agent.id);
+    else if (!settled || observation.signal.aborted) update("failed", agent.id, String(error));
     throw error;
   } finally {
     unsubscribe?.();

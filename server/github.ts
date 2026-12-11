@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { jobPhase, readLogTail, remoteProject, type CheckWatch, type FailedCheck } from "./forge";
+import { forges } from "../shared/integrations";
+import { forgeToken, jobPhase, readLogTail, remoteProject, type CheckWatch, type FailedCheck } from "./forge";
 import { refreshManagedDescription } from "./change-description";
 
 type Query = Record<string, string>;
@@ -34,21 +35,21 @@ export class GitHub {
   private readonly base: string;
   private readonly owner: string;
   private readonly repository: string;
-  private readonly token: string;
+  private credentials?: ReturnType<typeof forgeToken>;
 
   constructor(remote: string, private readonly signal: AbortSignal) {
     const { host, project } = remoteProject(remote);
     if (host !== "github.com") throw new Error("Choose a github.com Git remote for GitHub PR Repair.");
     if (!/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(project)) throw new Error("Use a GitHub remote with an owner and repository.");
-    const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
-    if (!token) throw new Error("Set GITHUB_TOKEN or GH_TOKEN in the Paseo daemon environment.");
     this.repository = project.toLowerCase();
     this.owner = project.split("/")[0];
     this.base = `https://api.github.com/repos/${project}`;
-    this.token = token;
   }
 
-  private request(path: string, query: Query, body?: object, redirect: RequestRedirect = "error", method = body ? "POST" : "GET") {
+  private async request(path: string, query: Query, body?: object, redirect: RequestRedirect = "error", method = body ? "POST" : "GET") {
+    this.credentials ??= forgeToken("github", "github.com", this.signal);
+    const auth = await this.credentials;
+    if (!auth) throw new Error(`Sign in with gh or set ${forges.github.tokenVariables.join(" or ")} on the Paseo host.`);
     const url = new URL(this.base + path);
     url.search = new URLSearchParams(query).toString();
     return fetch(url, {
@@ -56,7 +57,7 @@ export class GitHub {
       body: body ? JSON.stringify(body) : undefined,
       headers: {
         Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${this.token}`,
+        Authorization: `Bearer ${auth.token}`,
         "Content-Type": "application/json",
         "X-GitHub-Api-Version": "2022-11-28",
       },

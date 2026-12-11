@@ -3,7 +3,22 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { isActiveRun, status, type Status } from "../shared/workflow";
+import { isActiveRun, runInput, status } from "../shared/workflow";
+
+const record = status.extend({
+  continuation: z.object({
+    input: runInput,
+    definition: z.string(),
+    index: z.number().int().nonnegative(),
+    phase: z.enum(["workflow", "delivery", "call"]),
+    pendingAfter: z.number().int(),
+    branch: z.string().optional(),
+    tree: z.string().optional(),
+    push: z.object({ branch: z.string(), sha: z.string(), remoteHash: z.string() }).optional(),
+    pushIndex: z.number().int().optional(),
+  }).optional(),
+});
+export type StoredRun = z.output<typeof record>;
 
 export const retainedRuns = 100;
 
@@ -16,12 +31,13 @@ export function createRunHistory(home = process.env.PASEO_HOME || join(homedir()
     async load() {
       try {
         const contents = await readFile(file, "utf8");
-        const entries = z.array(status).parse(JSON.parse(contents));
+        const entries = z.array(record).parse(JSON.parse(contents));
         const interruptedAt = Date.now();
         return entries.map(entry => isActiveRun(entry) ? {
           ...entry, phase: "cancelled" as const, finishedAt: interruptedAt, step: undefined,
           agents: entry.agents.map(agent => agent.phase === "running" || agent.phase === "permission"
             ? { ...agent, phase: "stopped" as const } : agent),
+          canResume: Boolean(entry.continuation),
           messages: [...entry.messages.slice(-99), "The plugin stopped before this run finished."],
           events: [...entry.events.slice(-79), {
             kind: "cancelled" as const, title: "Plugin stopped before this run finished", at: interruptedAt,
@@ -34,7 +50,7 @@ export function createRunHistory(home = process.env.PASEO_HOME || join(homedir()
         return [];
       }
     },
-    save(runs: Iterable<Status>) {
+    save(runs: Iterable<StoredRun>) {
       const next = pending.then(async () => {
         const contents = JSON.stringify(Array.from(runs));
         await mkdir(directory, { mode: 0o700, recursive: true });

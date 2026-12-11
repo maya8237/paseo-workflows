@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useSettings, useWorkspace, type PluginHostNavigationActions, type PluginHostProps } from "@getpaseo/plugin/client";
-import { catalogIssue, template, workflowLibrary, type Catalog, type Workflow } from "../shared/builder";
+import { useRpc, useSubscription, useWorkspace, type PluginHostNavigationActions, type PluginHostProps } from "@getpaseo/plugin/client";
+import { catalogIssue, template, type Catalog, type Workflow } from "../shared/builder";
+import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, Library, makeId } from "./builder";
 import { Action, Section } from "./controls";
 import { Runs } from "./runs";
@@ -19,17 +20,16 @@ const templateNames: Record<Workflow["kind"], string> = {
 export function WorkflowPanel({ workspaceId, navigation, host }: {
   workspaceId?: string; navigation?: PluginHostNavigationActions; host: PluginHostProps["host"];
 }) {
-  const settings = useSettings(workflowLibrary);
   const workspace = useWorkspace(workspaceId ?? "", snapshot => ({
     id: snapshot.id, projectId: snapshot.projectId, directory: snapshot.directory, name: snapshot.title ?? snapshot.name,
   }), (left, right) => left?.id === right?.id && left?.projectId === right?.projectId &&
     left?.directory === right?.directory && left?.name === right?.name);
-  return <Workbench key={workspaceId ?? host.id} settings={settings} workspace={workspace ?? undefined}
+  return <Workbench key={workspaceId ?? host.id} workspace={workspace ?? undefined}
     hostId={host.id} openAgent={navigation && (agentId => navigation.openAgent({ agentId, serverId: host.id }))} />;
 }
 
-function Workbench({ workspace, settings, hostId, openAgent }: {
-  workspace?: WorkspaceTarget; settings: ReturnType<typeof useSettings<typeof workflowLibrary.schema>>;
+function Workbench({ workspace, hostId, openAgent }: {
+  workspace?: WorkspaceTarget;
   hostId: string; openAgent?: (id: string) => void;
 }) {
   const { colors, styles, focus } = useWorkflowTheme();
@@ -44,15 +44,20 @@ function Workbench({ workspace, settings, hostId, openAgent }: {
   const [initialWorkflow, setInitialWorkflow] = useState<string>();
   const [runId, setRunId] = useState<string>();
   const saving = useRef(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [snapshot, setSnapshot] = useState<CatalogSnapshot>();
+  const [refresh, reloadLibrary] = useState(0);
+  const connection = useSubscription(watchCatalog, { refresh }, setSnapshot);
+  const writeCatalog = useRpc(saveCatalog);
 
-  const library = draft?.catalog ?? (settings.status === "ready" ? settings.values : undefined);
+  const library = draft?.catalog ?? snapshot?.values;
   const hiddenCount = library?.workflows.filter(item => item.hidden).length ?? 0;
   const picker = library?.workflows.filter(item => showHidden || !item.hidden) ?? [];
   const selectedWorkflow = picker.find(item => item.id === selected) ?? picker[0];
   const projectName = useSelectedProject(hostId, selectedWorkflow?.projectId)?.displayName;
   const edit = (catalog: Catalog) => {
-    if (!saving.current && settings.status === "ready") {
-      setDraft(previous => ({ catalog, revision: previous?.revision ?? settings.revision }));
+    if (!saving.current && snapshot) {
+      setDraft(previous => ({ catalog, revision: previous?.revision ?? snapshot.revision }));
     }
   };
   const add = (kind: Workflow["kind"], source?: Workflow) => {
@@ -67,15 +72,20 @@ function Workbench({ workspace, settings, hostId, openAgent }: {
     setAdding(false);
   };
   const save = async () => {
-    if (!draft || saving.current || settings.status !== "ready") return;
+    if (!draft || saving.current || !snapshot) return;
     const issue = catalogIssue(draft.catalog);
     if (issue) { setError(issue); return; }
     saving.current = true;
+    setSavingDraft(true);
     setError("");
     try {
-      if (await settings.save(draft.catalog, draft.revision)) setDraft(null);
+      await writeCatalog({ revision: draft.revision, values: draft.catalog });
+      setDraft(null);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : String(problem));
     } finally {
       saving.current = false;
+      setSavingDraft(false);
     }
   };
   const setup = () => {
@@ -83,7 +93,8 @@ function Workbench({ workspace, settings, hostId, openAgent }: {
     setTab("Runs");
     setNewRun(true);
   };
-  const editingError = error || (draft && settings.status === "ready" ? settings.saveError : null);
+  const connectionError = connection.status === "error" ? connection.error.message
+    : connection.status === "closed" ? "The workflow library disconnected." : "";
   const settingsNeeded = tab !== "Runs" || newRun;
 
   return (
@@ -100,10 +111,10 @@ function Workbench({ workspace, settings, hostId, openAgent }: {
         </View>
         <View style={styles.row}>
           {draft && <Text style={styles.muted}>Unsaved changes</Text>}
-          {draft && settings.status === "ready" && <>
-            <Action label="Discard edits" quiet disabled={settings.saving} onPress={() => { setDraft(null); setError(""); }} />
-            <Action label={settings.saving ? "Saving…" : "Save changes"} icon="Save" primary
-              disabled={settings.saving} onPress={() => void save()} />
+          {draft && <>
+            <Action label="Discard edits" quiet disabled={savingDraft} onPress={() => { setDraft(null); setError(""); }} />
+            <Action label={savingDraft ? "Saving…" : "Save changes"} icon="Save" primary
+              disabled={savingDraft} onPress={() => void save()} />
           </>}
           {!draft && !(tab === "Runs" && newRun) && <Action label="New run" icon="Plus" primary onPress={setup} />}
         </View>
@@ -118,10 +129,10 @@ function Workbench({ workspace, settings, hostId, openAgent }: {
           <Text style={[styles.body, { color: item === tab ? colors.text : colors.muted, fontWeight: "700" }]}>{item}</Text>
         </Pressable>)}
       </View>
-      {editingError && <Text accessibilityLiveRegion="polite" selectable style={[styles.body, { color: colors.danger }]}>{editingError}</Text>}
-      {settingsNeeded && !library && <Section title="Workflow library">
-        <Text style={styles.body}>{settings.status === "loading" ? "Loading workflows…" : settings.status === "ready" ? "" : settings.error}</Text>
-        {settings.status !== "loading" && <Action label="Reload library" onPress={() => void settings.reload()} />}
+      {error && <Text accessibilityLiveRegion="polite" selectable style={[styles.body, { color: colors.danger }]}>{error}</Text>}
+      {settingsNeeded && (!library || connectionError) && <Section title="Workflow library">
+        <Text style={styles.body}>{connectionError || "Loading workflows…"}</Text>
+        {connectionError && <Action label="Reload library" onPress={() => reloadLibrary(previous => previous + 1)} />}
       </Section>}
       {tab === "Editor" && library && <>
         <View style={[styles.row, { justifyContent: "space-between" }]}>
@@ -141,7 +152,7 @@ function Workbench({ workspace, settings, hostId, openAgent }: {
         </View>}
         {selectedWorkflow ? <>
           <Text style={styles.muted}>{selectedWorkflow.projectId ? projectName ?? "Paseo project" : "Global workflow"}</Text>
-          <FlowEditor key={selectedWorkflow.id} hostId={hostId} workflow={selectedWorkflow} catalog={library}
+          <FlowEditor key={selectedWorkflow.id} hostId={hostId} workspace={workspace} workflow={selectedWorkflow} catalog={library}
             edit={workflow => edit({ ...library, workflows: library.workflows.map(item => item.id === workflow.id ? workflow : item) })}
             wide={width >= 920} copy={() => add(selectedWorkflow.kind, selectedWorkflow)}
             remove={() => edit({ ...library, workflows: library.workflows.filter(item => item.id !== selectedWorkflow.id) })} />

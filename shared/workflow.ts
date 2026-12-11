@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { agentConfig } from "./builder";
+import { agentConfig, ifCheck } from "./builder";
 
 const entityId = z.string().min(1).max(512);
 const path = z.string().trim().min(1).max(4096);
@@ -45,6 +45,7 @@ export const status = summary.extend({
   checkout: z.string().optional(),
   checkoutMode: checkoutMode.optional(),
   activeWorkflowId: z.string().optional(),
+  canResume: z.boolean().optional(),
   agents: z.array(runAgent),
 });
 export type Status = z.infer<typeof status>;
@@ -75,9 +76,16 @@ export type DeliveryOptions = Pick<RunInput, "title" | "remote" | "jobs" | "wait
 };
 
 export const start = defineRpc({ name: "workflow.start", input: runInput, output: status });
+const executeStepInput = z.object({ workflowId: z.string().min(1).max(80), check: ifCheck, target });
+export type ExecuteStepInput = z.infer<typeof executeStepInput>;
+export const executeStep = defineRpc({
+  name: "workflow.execute-step", input: executeStepInput,
+  output: z.object({ passed: z.boolean(), output: z.string() }),
+});
 export const read = defineRpc({
   name: "workflow.read", input: z.object({ runId: z.uuid().optional() }),
   output: z.object({ runs: z.array(summary), selected: status.nullable() }),
 });
 export type RunFeed = z.output<typeof read.output>;
 export const stop = defineRpc({ name: "workflow.stop", input: z.object({ runId: z.uuid() }), output: status });
+export const resume = defineRpc({ name: "workflow.resume", input: stop.input, output: status });

@@ -1,0 +1,185 @@
+import { defineAgentTool, type AgentToolContext, type AgentToolResult, type PluginHandlerContext } from "@getpaseo/plugin/server";
+import { z } from "zod";
+import { agent, commandStages, hook, ifCheck, skill, stages, step, template, workflow, workflowNodes, type Catalog, type Workflow } from "../shared/builder";
+import type { CatalogSnapshot } from "../shared/catalog";
+import { executeStep, read, runInput, stop, type RunInput, type Status } from "../shared/workflow";
+import type { createWorkflowRuns } from "./runs";
+
+const id = workflow.shape.id;
+const op = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("upsert_workflow"), workflow }),
+  z.object({ op: z.literal("delete_workflow"), id }),
+  z.object({ op: z.literal("upsert_agent"), agent }),
+  z.object({ op: z.literal("delete_agent"), id }),
+  z.object({ op: z.literal("upsert_skill"), skill }),
+  z.object({ op: z.literal("delete_skill"), id }),
+  z.object({ op: z.literal("upsert_hook"), hook }),
+  z.object({ op: z.literal("delete_hook"), id }),
+  z.object({ op: z.literal("upsert_step"), workflowId: id, step }),
+  z.object({ op: z.literal("delete_step"), workflowId: id, stage: z.enum(stages) }),
+  z.object({ op: z.literal("upsert_if"), workflowId: id, check: ifCheck }),
+  z.object({ op: z.literal("delete_if"), workflowId: id, id }),
+]);
+const editInput = z.object({
+  revision: z.string().min(1).max(128).describe("Revision returned by the catalog tool."),
+  operations: z.array(op).min(1).max(100),
+});
+const launchInput = runInput.extend({
+  target: runInput.shape.target.optional().describe("Defaults to the calling agent's Paseo workspace."),
+  objective: runInput.shape.objective.default("").describe("The task for a Default workflow."),
+  remote: runInput.shape.remote.default("origin"),
+  jobs: runInput.shape.jobs.default([]),
+  waitMinutes: runInput.shape.waitMinutes.default(30),
+});
+const stepInput = executeStep.input.extend({ target: runInput.shape.target.optional() });
+
+type ToolDeps = {
+  catalog: {
+    read(): Promise<CatalogSnapshot>;
+    update(revision: string, edit: (catalog: Catalog) => Catalog): Promise<CatalogSnapshot>;
+  };
+  runs: Pick<ReturnType<typeof createWorkflowRuns>, "read" | "stop" | "executeStep">;
+  startRun(input: RunInput, context: PluginHandlerContext): Promise<Status>;
+  resumeRun(runId: string, context: PluginHandlerContext): Promise<Status>;
+  enabled(): Promise<boolean>;
+};
+
+function upsert<Item, Key>(items: Item[], value: Item, keyOf: (item: Item) => Key) {
+  const key = keyOf(value);
+  return items.some(item => keyOf(item) === key)
+    ? items.map(item => keyOf(item) === key ? value : item)
+    : [...items, value];
+}
+
+function remove<Item, Key>(items: Item[], key: Key, keyOf: (item: Item) => Key, label: string) {
+  const remaining = items.filter(item => keyOf(item) !== key);
+  if (remaining.length === items.length) throw new Error(`Unknown ${label} "${key}".`);
+  return remaining;
+}
+
+const entryId = (item: { id: string }) => item.id;
+const stepStage = (item: { stage: string }) => item.stage;
+
+function normalize(workflow: Workflow): Workflow {
+  const { ordered } = workflowNodes(workflow);
+  const valid = new Set(ordered.map(item => item.stage));
+  const unsupported = workflow.steps.find(item => !valid.has(item.stage));
+  if (unsupported) throw new Error(`The "${unsupported.stage}" stage is not available in a ${workflow.kind} workflow.`);
+  if (ordered.length !== workflow.steps.length) throw new Error(`"${workflow.id}" contains duplicate stages.`);
+  for (const item of ordered) {
+    if (item.targetWorkflowId && item.stage !== "call") throw new Error("Only the call stage accepts a workflow target.");
+    if (item.ifChecks?.length && item.stage !== "implement") throw new Error("If checks belong to the implement stage.");
+    if (item.commands.length && !commandStages.has(item.stage)) {
+      throw new Error(`The "${item.stage}" stage does not accept commands. Use a hook or a check stage.`);
+    }
+  }
+  return { ...workflow, steps: ordered };
+}
+
+function changeWorkflow(catalog: Catalog, id: string, edit: (workflow: Workflow) => Workflow): Catalog {
+  const existing = catalog.workflows.find(item => item.id === id);
+  if (!existing) throw new Error(`Unknown workflow "${id}".`);
+  return { ...catalog, workflows: upsert(catalog.workflows, normalize(edit(existing)), entryId) };
+}
+
+function applyOperation(catalog: Catalog, change: z.infer<typeof op>): Catalog {
+  switch (change.op) {
+    case "upsert_workflow": return { ...catalog, workflows: upsert(catalog.workflows, normalize(change.workflow), entryId) };
+    case "delete_workflow": return { ...catalog, workflows: remove(catalog.workflows, change.id, entryId, "workflow") };
+    case "upsert_agent": return { ...catalog, agents: upsert(catalog.agents, change.agent, entryId) };
+    case "delete_agent": return { ...catalog, agents: remove(catalog.agents, change.id, entryId, "agent") };
+    case "upsert_skill": return { ...catalog, skills: upsert(catalog.skills, change.skill, entryId) };
+    case "delete_skill": return { ...catalog, skills: remove(catalog.skills, change.id, entryId, "skill") };
+    case "upsert_hook": return { ...catalog, hooks: upsert(catalog.hooks, change.hook, entryId) };
+    case "delete_hook": return { ...catalog, hooks: remove(catalog.hooks, change.id, entryId, "hook") };
+    case "upsert_step": return changeWorkflow(catalog, change.workflowId, workflow => ({
+      ...workflow, steps: upsert(workflow.steps, change.step, stepStage),
+    }));
+    case "delete_step": return changeWorkflow(catalog, change.workflowId, workflow => ({
+      ...workflow, steps: remove(workflow.steps, change.stage, stepStage, "stage"),
+    }));
+    case "upsert_if":
+    case "delete_if": return changeWorkflow(catalog, change.workflowId, workflow => {
+      const implement = workflowNodes(workflow).get("implement");
+      if (!implement) throw new Error(`Workflow "${workflow.id}" needs an implement stage for If checks.`);
+      const checks = implement.ifChecks ?? [];
+      const ifChecks = change.op === "upsert_if"
+        ? upsert(checks, change.check, entryId)
+        : remove(checks, change.id, entryId, "If check");
+      return { ...workflow, steps: upsert(workflow.steps, { ...implement, ifChecks }, stepStage) };
+    });
+  }
+}
+
+function resolveTarget(target: RunInput["target"] | undefined, workspaceId: string | null): RunInput["target"] {
+  if (target) return target;
+  if (workspaceId) return { kind: "workspace", workspaceId };
+  throw new Error("Choose an explicit project or directory. This agent has no Paseo workspace.");
+}
+
+export function workflowTools(deps: ToolDeps) {
+  const tool = <Input extends z.ZodType>(
+    name: string, description: string, input: Input,
+    execute: (input: z.output<Input>, context: AgentToolContext) => Promise<AgentToolResult> | AgentToolResult,
+  ) => defineAgentTool({
+    name: `paseo_workflows_${name}`, description, input,
+    async execute(input, context) {
+      try {
+        context.signal.throwIfAborted();
+        if (!await deps.enabled()) throw new Error("Paseo Workflows tools are disabled on this host.");
+        context.signal.throwIfAborted();
+        return await execute(input, context);
+      } catch (error) {
+        return { isError: true, text: error instanceof Error ? error.message : String(error) };
+      }
+    },
+  });
+
+  return [
+    tool("read_catalog", "Read the workflow catalog and its revision before editing. Includes starter templates and saved workflow, agent, skill, and hook IDs.",
+      z.object({}), async () => ({
+        structuredContent: {
+          ...await deps.catalog.read(),
+          templates: [
+            template("default", "my-workflow", "Default"),
+            template("github", "my-workflow", "GitHub PR workflow"),
+            template("gitlab", "my-workflow", "GitLab MR workflow"),
+          ],
+        },
+      })),
+    tool("edit_catalog", "Apply ordered edits atomically to saved workflows, agents, skills, hooks, stages, or Implement If checks. Upserts replace the record at its stable ID or stage. Include the current revision and any referenced records in the same edit.",
+      editInput, async ({ revision, operations }, { signal }) => {
+        const saved = await deps.catalog.update(revision, catalog => {
+          signal.throwIfAborted();
+          return operations.reduce(applyOperation, catalog);
+        });
+        return { text: `Saved ${operations.length} catalog edit(s).`, structuredContent: saved };
+      }),
+    tool("start_run", "Start a saved workflow in the current workspace or an explicit target. Defaults to a new worktree. Returns a run ID to follow or stop.",
+      launchInput, async ({ target, ...input }, { agent, paseo }) => {
+        const started = await deps.startRun({ ...input, target: resolveTarget(target, agent.workspaceId) }, { paseo });
+        return { text: `Started workflow run ${started.id}.`, structuredContent: started };
+      }),
+    tool("read_run", "List workflow runs and read the selected run's status, logs, and agents. Provide a run ID to read a particular run.",
+      read.input, async ({ runId }) => {
+        const feed = await deps.runs.read(runId);
+        if (runId && feed.selected?.id !== runId) throw new Error(`Unknown workflow run "${runId}".`);
+        return { structuredContent: feed };
+      }),
+    tool("stop_run", "Stop a workflow run by the ID returned when it started.", stop.input, ({ runId }) => {
+      const stopped = deps.runs.stop(runId);
+      return { text: `Workflow run ${runId} is ${stopped.phase}.`, structuredContent: stopped };
+    }),
+    tool("resume_run", "Resume a cancelled workflow from its saved checkpoint in its original checkout.",
+      stop.input, async ({ runId }, { paseo }) => {
+        const resumed = await deps.resumeRun(runId, { paseo });
+        return { text: `Resumed workflow run ${resumed.id}.`, structuredContent: resumed };
+      }),
+    tool("execute_step", "Execute an Implement If check and its selected hooks in a temporary Git checkout. Returns pass/fail and output. The target defaults to the current workspace.",
+      stepInput, async ({ target, ...input }, { agent, paseo, signal }) => {
+        const { values } = await deps.catalog.read();
+        const result = await deps.runs.executeStep({ ...input, target: resolveTarget(target, agent.workspaceId) }, values, { paseo }, signal);
+        return { text: result.passed ? "The If check passed." : "The If check failed.", structuredContent: result };
+      }),
+  ];
+}

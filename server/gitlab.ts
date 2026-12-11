@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { jobPhase, readLogTail, remoteProject, type CheckWatch, type FailedCheck } from "./forge";
+import { forges } from "../shared/integrations";
+import { forgeToken, jobPhase, readLogTail, remoteProject, type CheckWatch, type FailedCheck } from "./forge";
 import { refreshManagedDescription } from "./change-description";
 
 type Query = Record<string, string>;
@@ -11,26 +12,32 @@ export class GitLab {
   readonly name = "GitLab";
   readonly requestName = "merge request";
   private readonly base: string;
-  private readonly token: string;
+  private readonly host: string;
+  private readonly allowEnvironment: boolean;
+  private credentials?: ReturnType<typeof forgeToken>;
 
   constructor(remote: string, private readonly signal: AbortSignal) {
     const { host, project } = remoteProject(remote);
-    if (host.toLowerCase() !== (process.env.GITLAB_HOST ?? "gitlab.com").toLowerCase()) {
+    const configuredHost = process.env.GITLAB_HOST?.toLowerCase();
+    if (configuredHost && host !== configuredHost) {
       throw new Error("The remote host must match GITLAB_HOST before sending the API token.");
     }
+    this.host = host;
+    this.allowEnvironment = host === (configuredHost ?? "gitlab.com");
     this.base = `https://${host}/api/v4/projects/${encodeURIComponent(project)}`;
-    const token = process.env.GITLAB_TOKEN;
-    if (!token) throw new Error("Set GITLAB_TOKEN in the Paseo daemon environment.");
-    this.token = token;
   }
 
   private async request(path: string, query: Query = {}, body?: object, method = body ? "POST" : "GET") {
+    this.credentials ??= forgeToken("gitlab", this.host, this.signal, this.allowEnvironment);
+    const auth = await this.credentials;
+    if (!auth) throw new Error(`Sign in with glab for ${this.host} or set GITLAB_HOST and ${forges.gitlab.tokenVariables.join(" or ")} on the Paseo host.`);
     const url = new URL(this.base + path);
     url.search = new URLSearchParams(query).toString();
     const response = await fetch(url, {
       method,
       body: body ? JSON.stringify(body) : undefined,
-      headers: { "PRIVATE-TOKEN": this.token, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(auth.bearer
+        ? { Authorization: `Bearer ${auth.token}` } : { "PRIVATE-TOKEN": auth.token }) },
       signal: AbortSignal.any([this.signal, AbortSignal.timeout(30_000)]),
       redirect: "error",
     });
