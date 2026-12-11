@@ -61,7 +61,7 @@ Use **Execute step** to try one If check from a saved workflow. Choose a Git che
 
 Start **GitHub PR Repair** or **GitLab MR Repair** on its own, or call it after a push from Default. For an existing PR or MR, choose **Current checkout** on its branch.
 
-Under **Plugin Settings → Paseo Workflows → Integrations**, turn GitHub or GitLab on or off for new runs on that host. Both start enabled. Disabled integrations block their dedicated workflows and any Default run that would deliver to that provider. Local-only Default runs still work.
+Under **Plugin Settings → Paseo Workflows → Integrations**, turn GitHub or GitLab on or off for new runs on that host. Both start enabled. Disabled integrations block their dedicated workflows and any Default run that would deliver to that provider. Local-only Default runs still work. Use **Refresh credentials** to recheck what the host can detect after signing in or updating its token configuration.
 
 The same screen shows whether the daemon has credentials for each provider. Paseo Workflows uses the GitHub or GitLab CLI login on the host when standard token variables are unset. Token variables can be set in the environment of the process that launches the Paseo daemon. Restart the daemon after changing those variables. Git pushes use the host’s Git credentials.
 
