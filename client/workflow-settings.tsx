@@ -201,10 +201,10 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
               <Action label={item.hidden ? "Unhide" : "Hide"} accessibilityLabel={`${item.hidden ? "Unhide" : "Hide"} ${item.name}`}
                 icon={item.hidden ? "Eye" : "EyeOff"} quiet disabled={saving}
                 onPress={() => setVisibility(!item.hidden, new Set([item.id]))} />
-              <Action label="Delete" accessibilityLabel={`Delete ${item.name}`} icon="Trash2" quiet danger disabled={saving}
-                onPress={() => confirmDelete([item.id])} />
               <Action label="Edit" accessibilityLabel={`Edit ${item.name}`} icon="Pencil" quiet disabled={saving}
                 onPress={() => editWorkflow(item)} />
+              <Action label="Delete" accessibilityLabel={`Delete ${item.name}`} icon="Trash2" quiet danger disabled={saving}
+                onPress={() => confirmDelete([item.id])} />
             </View>)}
           </ScrollView> : <Text style={[styles.muted, padded]}>{workflows.length ? "No workflows match your search." : "No saved workflows."}</Text>}
         </>}
