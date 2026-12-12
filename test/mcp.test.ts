@@ -47,7 +47,7 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
   assert.equal(await openAgent({ request: { ...request, background: true } }), undefined);
   assert.equal(await openAgent({ request: { ...request, labels: { [workflowRunAgentLabel]: "true" } } }), undefined);
   const injected = await openAgent({ request });
-  assert.equal(injected?.tools.length, 7);
+  assert.equal(injected?.tools.length, 8);
   const context = { paseo: {} } as PluginHandlerContext;
   const toolContext = {
     ...context,
@@ -60,6 +60,7 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
     assert.ok(tool, name);
     return tool.execute(tool.input.parse(input), toolContext);
   };
+  assert.ok(injected?.tools.some(item => item.name === "paseo_workflows_manage_schedules"));
 
   const subscription = new AbortController();
   const snapshots: CatalogSnapshot[] = [];
