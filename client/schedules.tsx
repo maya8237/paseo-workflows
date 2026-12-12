@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { schedulesRead, schedulesSave, schedulesDelete, schedulesSetEnabled, type Schedule, type ScheduleDraft } from "../shared/schedules";
 import type { Catalog } from "../shared/builder";
 import { Action, Field, Section } from "./controls";
 import { ProjectChoices } from "./projects";
 import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
+import { integrationSettings } from "../shared/integrations";
+import { integrationDefaultVisible } from "../shared/integration-defaults";
+import { useIntegrationCredentials } from "./integrations";
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const allDays = weekdays.map((_, index) => index);
@@ -44,6 +47,8 @@ const localDate = (timeZone: string) => dateInZone(new Date(Date.now() + 86_400_
 export function Schedules({ catalog, hostId, viewRun }: { catalog: Catalog; hostId: string; viewRun?: (id: string) => void }) {
   const { colors, styles } = useWorkflowTheme();
   const read = useRpc(schedulesRead); const write = useRpc(schedulesSave);
+  const integrations = useSettings(integrationSettings);
+  const { credentials } = useIntegrationCredentials();
   const remove = useRpc(schedulesDelete); const enable = useRpc(schedulesSetEnabled);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [loading, setLoading] = useState(true); const [error, setError] = useState("");
@@ -89,7 +94,9 @@ export function Schedules({ catalog, hostId, viewRun }: { catalog: Catalog; host
   const erase = async (schedule: Schedule) => { setBusy(true); setError(""); try {
     setSchedules((await remove({ scheduleId: schedule.id })).schedules);
   } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); } finally { setBusy(false); } };
-  const workflow = editing && catalog.workflows.find(item => item.id === editing.workflowId);
+  const visibleWorkflows = catalog.workflows.filter(item => integrationDefaultVisible(item,
+    integrations.status === "ready" ? integrations.values : undefined, credentials));
+  const workflow = editing && visibleWorkflows.find(item => item.id === editing.workflowId);
   const project = editing?.target.kind === "project" ? editing.target.projectId : "";
   const chooseProject = (projectId: string) => editing && update({ target: { kind: "project", projectId } });
   const unavailable = Boolean(editing?.workflowId && !workflow);
@@ -119,7 +126,7 @@ export function Schedules({ catalog, hostId, viewRun }: { catalog: Catalog; host
         <Text style={[styles.body, { fontWeight: "600" }]}>Workflow</Text>
         {unavailable && <Text style={[styles.body, { color: colors.danger }]}>This workflow is no longer available. Choose a replacement or delete this schedule.</Text>}
         {workflow && !workflow.enabled && <Text style={[styles.body, { color: colors.danger }]}>This workflow is turned off. Enable it in the Editor before scheduling it.</Text>}
-        <WorkflowPicker workflows={catalog.workflows.filter(item => !item.hidden || item.id === editing.workflowId)}
+        <WorkflowPicker workflows={visibleWorkflows.filter(item => !item.hidden || item.id === editing.workflowId)}
           selected={workflow ?? undefined} choose={workflowId => update({ workflowId })} empty="No workflows are available. Create one in the Editor first." />
         <Text style={[styles.body, { fontWeight: "600" }]}>Run location</Text>
         <View style={styles.row}>

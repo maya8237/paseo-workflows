@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { catalogIssue, workflowNodes, type Workflow } from "../shared/builder";
 import { catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
@@ -8,6 +8,9 @@ import { FlowEditor, makeWorkflow } from "./builder";
 import { Action, Field } from "./controls";
 import { useWorkflowTheme } from "./theme";
 import { workflowLabel } from "./workflow-picker";
+import { integrationSettings } from "../shared/integrations";
+import { integrationDefaultVisible } from "../shared/integration-defaults";
+import { useIntegrationCredentials } from "./integrations";
 
 const workflowTypes = { default: "Default", github: "GitHub PR Repair", gitlab: "GitLab MR Repair" } as const;
 type WorkflowForm = { action: "add"; kind: Workflow["kind"]; name: string }
@@ -55,9 +58,13 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
   const [showVersions, setShowVersions] = useState(false);
   const [restoreCandidate, confirmRestore] = useState<string>();
   const historyRequest = useRef(0);
+  const integrations = useSettings(integrationSettings);
+  const { credentials } = useIntegrationCredentials();
   const workflows = snapshot?.values.workflows ?? [];
-  const filtered = workflows.filter(item => workflowLabel(item).toLowerCase().includes(query.trim().toLowerCase()));
-  const selection = workflows.filter(item => selected.includes(item.id));
+  const visible = workflows.filter(item => integrationDefaultVisible(item,
+    integrations.status === "ready" ? integrations.values : undefined, credentials));
+  const filtered = visible.filter(item => workflowLabel(item).toLowerCase().includes(query.trim().toLowerCase()));
+  const selection = visible.filter(item => selected.includes(item.id));
   const selectionIds = new Set(selection.map(item => item.id));
   const allShown = filtered.length > 0 && filtered.every(item => selectionIds.has(item.id));
   const someShown = filtered.some(item => selectionIds.has(item.id));

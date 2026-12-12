@@ -5,7 +5,7 @@ import { agentStages, commandStages, stageLabel, type Agent, type Stage, type St
 import { useWorkflowTheme } from "./theme";
 
 export const stepIcons: Record<Stage, string> = {
-  plan: "ListChecks", implement: "CodeXml", check: "Terminal", review: "ShieldCheck",
+  fetch: "Download", plan: "ListChecks", implement: "CodeXml", check: "Terminal", review: "ShieldCheck",
   fix: "Wrench", final: "ClipboardCheck", branch: "GitBranch", commit: "GitCommitHorizontal",
   push: "Upload", mergeRequest: "GitPullRequest", watch: "Activity", call: "Workflow",
 };

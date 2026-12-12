@@ -26,6 +26,15 @@ const jobs = z.object({
   phase: z.enum(["queued", "running", "succeeded", "failed", "skipped", "cancelled", "blocked"]),
 });
 export type RunJob = z.infer<typeof jobs>;
+export const fetchedReference = z.object({
+  workflowId: z.string().max(80).optional(),
+  source: z.string().trim().min(1).max(100),
+  id: z.string().trim().min(1).max(250),
+  title: z.string().trim().max(1000).optional(),
+  description: z.string().trim().min(1).max(24000),
+  url: z.string().url().max(2048).optional(),
+});
+export type FetchedReference = z.infer<typeof fetchedReference>;
 const summary = z.object({
   id: z.uuid(), workflowId: z.string(), workflowName: z.string(), title: z.string(),
   target: z.object({ kind: z.enum(["project", "directory", "workspace"]), label: z.string(), directory: z.string() }),
@@ -37,6 +46,7 @@ export type RunSummary = z.infer<typeof summary>;
 export const isPausedRun = (run: Pick<RunSummary, "phase">) => run.phase === "agent_stopped" || run.phase === "agent_failed";
 export const isActiveRun = (run: Pick<RunSummary, "phase">) => run.phase === "running" || run.phase === "approval" || run.phase === "stopping" || isPausedRun(run);
 export const status = summary.extend({
+  references: z.array(fetchedReference).max(20).optional(),
   messages: z.array(z.string()),
   events: z.array(runEvent).default([]),
   jobs: z.array(jobs).default([]),

@@ -46,13 +46,13 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
     tools: [], env: {}, mcpServers: {},
   };
   assert.equal(await openAgent({ request: { ...request, background: true } }), undefined);
-  assert.equal(await openAgent({ request: { ...request, labels: { [workflowRunAgentLabel]: "true" } } }), undefined);
+  assert.deepEqual((await openAgent({ request: { ...request, labels: { [workflowRunAgentLabel]: "true" } } }))?.tools.map(tool => tool.name), ["paseo_workflows_github", "paseo_workflows_gitlab"]);
   const injected = await openAgent({ request });
   assert.equal(injected?.tools.length, 8);
   jira.enabled = true;
   const workflowRequest = { ...request, labels: { [workflowRunAgentLabel]: "true" } };
   const references = await openAgent({ request: workflowRequest });
-  assert.deepEqual(references?.tools.map(tool => tool.name), ["paseo_workflows_jira"]);
+  assert.deepEqual(references?.tools.map(tool => tool.name), ["paseo_workflows_jira", "paseo_workflows_github", "paseo_workflows_gitlab"]);
   assert.equal((await openAgent({ request }))?.tools.length, 8, "Reference tools are only added to workflow agents.");
   const context = { paseo: {} } as PluginHandlerContext;
   const toolContext = {

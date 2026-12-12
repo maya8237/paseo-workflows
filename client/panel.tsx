@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useRpc, useSubscription, useWorkspace, type PluginHostNavigationActions, type PluginHostProps } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, useSubscription, useWorkspace, type PluginHostNavigationActions, type PluginHostProps } from "@getpaseo/plugin/client";
 import { catalogIssue, type Catalog, type Workflow } from "../shared/builder";
 import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, Library, makeWorkflow } from "./builder";
@@ -12,6 +12,9 @@ import { RunSetup, type WorkspaceTarget } from "./run-setup";
 import { useSelectedProject } from "./projects";
 import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
+import { integrationSettings } from "../shared/integrations";
+import { integrationDefaultVisible } from "../shared/integration-defaults";
+import { useIntegrationCredentials } from "./integrations";
 
 type Tab = "Runs" | "Schedules" | "Editor" | "Library";
 const tabs = { Runs: "List", Schedules: "CalendarClock", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
@@ -51,10 +54,14 @@ function Workbench({ workspace, hostId, openAgent }: {
   const [refresh, reloadLibrary] = useState(0);
   const connection = useSubscription(watchCatalog, { refresh }, setSnapshot);
   const writeCatalog = useRpc(saveCatalog);
+  const integrations = useSettings(integrationSettings);
+  const { credentials } = useIntegrationCredentials();
 
   const library = draft?.catalog ?? snapshot?.values;
-  const hiddenCount = library?.workflows.filter(item => item.hidden).length ?? 0;
-  const picker = library?.workflows.filter(item => showHidden || !item.hidden) ?? [];
+  const visible = library?.workflows.filter(item => integrationDefaultVisible(item,
+    integrations.status === "ready" ? integrations.values : undefined, credentials)) ?? [];
+  const hiddenCount = visible.filter(item => item.hidden).length;
+  const picker = visible.filter(item => showHidden || !item.hidden);
   const selectedWorkflow = picker.find(item => item.id === selected) ?? picker[0];
   const projectName = useSelectedProject(hostId, selectedWorkflow?.projectId)?.displayName;
   const edit = (catalog: Catalog) => {

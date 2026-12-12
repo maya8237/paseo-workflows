@@ -64,7 +64,7 @@ export async function runDelivery(cwd: string, kind: "default" | Forge, o: Deliv
   const needsRemote = needsDeliveryRemote(o) || Boolean(pushed || pending);
   const remote = needsRemote ? await deliveryRemote(cwd, h.signal, o.remote) : "";
   const remoteHash = createHash("sha256").update(remote).digest("hex");
-  if (h.remoteHash && h.remoteHash !== remoteHash) throw new Error("The Git remote changed after routing.");
+  if (needsRemote && h.remoteHash && h.remoteHash !== remoteHash) throw new Error("The Git remote changed after routing.");
   const forge = needsRemote ? deliveryForge(kind, remote) : undefined;
   const remoteIssue = forge && integrationIssue(forge, settings);
   if (remoteIssue) throw new Error(remoteIssue);

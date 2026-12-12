@@ -1,13 +1,14 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { workflowLibrary } from "./shared/builder";
 import { agentToolsSettings, catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, workflowRunAgentLabel } from "./shared/catalog";
-import { atlassianServices, integrationSettings, tokenStatus, type AtlassianService } from "./shared/integrations";
+import { integrationSettings, tokenStatus } from "./shared/integrations";
 import { approvePush, executeStep, read, resume, start, stop, type RunInput } from "./shared/workflow";
 import { createCatalogStore } from "./server/catalog";
 import { workflowTools } from "./server/agent-tools";
 import { forgeHasCredentials } from "./server/forge";
 import { createWorkflowRuns } from "./server/runs";
 import { atlassianHasCredentials, atlassianTools } from "./server/atlassian";
+import { mergeRequestTools } from "./server/merge-request-tools";
 import { createSchedules } from "./server/schedules";
 import { schedulesRead, schedulesSave, schedulesDelete, schedulesSetEnabled } from "./shared/schedules";
 
@@ -47,18 +48,20 @@ export default function contribute(server: PluginServerContext) {
     list: schedules.list, save: schedules.save, delete: schedules.delete, setEnabled: schedules.setEnabled,
     setContext: schedules.setContext,
   } });
-  const referenceTools = atlassianTools(async () => {
+  const readIntegrations = async () => {
     const saved = await integrations.read();
     if (saved.status !== "ready") throw new Error("Integration settings are unavailable.");
     return saved.values;
-  });
+  };
+  const referenceTools = [...atlassianTools(readIntegrations), ...mergeRequestTools(readIntegrations)];
   server.addHook("agent.open.before", async ({ request }, context) => {
     schedules.setContext(context);
     if (request.labels[workflowRunAgentLabel]) {
       const saved = await integrations.read();
       if (saved.status !== "ready") return;
-      const available = referenceTools.filter(tool => (Object.keys(atlassianServices) as AtlassianService[])
-        .some(service => tool.name === `paseo_workflows_${service}` && saved.values[service]?.enabled));
+      const available = referenceTools.filter(tool => (["jira", "confluence", "github", "gitlab"] as const)
+        .some(service => tool.name === `paseo_workflows_${service}` && (service === "jira" || service === "confluence"
+          ? saved.values[service]?.enabled : saved.values[service])));
       if (available.length) return { ...request, tools: [...request.tools, ...available] };
       return;
     }

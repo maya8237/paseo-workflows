@@ -10,6 +10,7 @@ import { useIntegrationCredentials } from "./integrations";
 import { ProjectChoices, useSelectedProject } from "./projects";
 import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
+import { integrationDefaultVisible } from "../shared/integration-defaults";
 
 export type WorkspaceTarget = { id: string; projectId: string; directory: string; name: string };
 
@@ -37,7 +38,8 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
   const projectDirectory = project?.rootPath;
   const plainProject = targetKind === "project" && project && project.kind !== "git";
   const activeProject = targetKind === "workspace" ? workspace?.projectId : targetKind === "project" ? projectId : undefined;
-  const available = catalog.workflows.filter(item => workflowAvailable(item, activeProject));
+  const available = catalog.workflows.filter(item => workflowAvailable(item, activeProject)
+    && integrationDefaultVisible(item, integrations.status === "ready" ? integrations.values : undefined, credentials));
   const hiddenCount = available.filter(item => item.hidden).length;
   const picker = available.filter(item => showHidden || !item.hidden);
   const workflow = picker.find(item => item.id === selected) ?? picker.find(item => item.enabled) ?? picker[0];

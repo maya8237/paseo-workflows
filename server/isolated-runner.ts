@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { workflowNodes, type Stage, type Workflow } from "../shared/builder";
+import { fetchedReference, type FetchedReference } from "../shared/workflow";
 import { gitWithEnv } from "./git";
 
 type DefaultHooks = {
@@ -10,6 +11,7 @@ type DefaultHooks = {
   agent: (stage: Stage, prompt: string, afterTurn?: (message: string) => Promise<string | undefined>) => Promise<string>;
   checks: (stage: "check" | "final") => Promise<string[]>;
   ifChecks: () => Promise<string[]>;
+  fetched?: (reference: FetchedReference) => void;
 };
 
 const editRules = "Work only in the current checkout. Leave changes unstaged and do not commit, push, or change the branch.";
@@ -36,6 +38,19 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
       return git("write-tree");
     };
 
+    if (on("fetch")) {
+      const before = await tree();
+      const result = await h.agent("fetch", `${readRules}\n\nFetch reference data for this request: ${objective}\n`
+        + 'Do not plan or implement. Return only JSON: {"source":"Jira/GitLab/etc","id":"visible key or number",'
+        + '"title":"title","description":"complete plain-text description","url":"optional URL"}. '
+        + "If no matching item exists, fail clearly instead of inventing context.");
+      if (await tree() !== before) throw new Error("The fetcher changed the checkout.");
+      if (Buffer.byteLength(result) > 32000) throw new Error("Fetched context exceeds 32 KB.");
+      let reference: FetchedReference;
+      try { reference = fetchedReference.parse(JSON.parse(result.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""))); }
+      catch { throw new Error("The fetcher must return JSON with source, id, and description. No matching item stops the workflow."); }
+      h.fetched?.(reference);
+    }
     let plan = "";
     if (on("plan")) {
       const before = await tree();

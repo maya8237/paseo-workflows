@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { stepIcons, WorkflowCanvas } from "./canvas";
 import {
@@ -12,8 +12,17 @@ import { Action, Checklist, Choices, Field, Section, Toggle } from "./controls";
 import { useWorkflowTheme } from "./theme";
 import { AgentFields } from "./agent-fields";
 import { ProjectChoices } from "./projects";
-import { WorkflowIntegrationWarning } from "./integrations";
+import { integrationDefaultVisible } from "../shared/integration-defaults";
+import { integrationSettings } from "../shared/integrations";
+import { useIntegrationCredentials, WorkflowIntegrationWarning } from "./integrations";
 import type { WorkspaceTarget } from "./run-setup";
+
+function useIntegrationVisibility() {
+  const settings = useSettings(integrationSettings);
+  const { credentials } = useIntegrationCredentials();
+  return (entry: Agent | Workflow) => integrationDefaultVisible(entry,
+    settings.status === "ready" ? settings.values : undefined, credentials);
+}
 
 export function makeId(items: { id: string }[], prefix: string) {
   let suffix = 1;
@@ -35,6 +44,7 @@ const replace = <T extends { id: string }>(items: T[], next: T): T[] =>
   items.map(item => item.id === next.id ? next : item);
 
 const stepDescriptions: Record<Stage, string> = {
+  fetch: "Fetch an issue, page, or merge request as structured context for all following agents and called workflows. No planning or file edits.",
   plan: "Ask an agent to inspect the checkout and propose an implementation plan and checks.",
   implement: "Ask an agent to implement the task and leave the changes uncommitted.",
   check: "Run the configured commands in the checkout. Failures feed the next fix attempt.",
@@ -215,13 +225,17 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
     const call = workflowNodes(item).get("call");
     return call?.targetWorkflowId === workflow.id || Object.values(call?.routes ?? {}).includes(workflow.id);
   });
+  const integrationVisible = useIntegrationVisibility();
+  const visibleAgents = catalog.agents.filter(agent => !agent.hidden && integrationVisible(agent));
   const callTarget = catalog.workflows.find(item => item.id === nodes.get("call")?.targetWorkflowId);
   const stickyCanvas = wide && Platform.select({ web: { position: "sticky", top: 12 } as unknown as ViewStyle });
   const updateStep = (next: Step) => edit({
     ...workflow, steps: workflow.steps.map(node => node.stage === next.stage ? next : node),
   });
   const addStep = (stage: Stage) => {
-    const preset = stage === "call"
+    const preset = stage === "fetch"
+      ? { stage, enabled: true, agentId: null, before: [], after: [], commands: [] }
+      : stage === "call"
       ? { stage, enabled: true, agentId: null, targetWorkflowId: null, before: [], after: [], commands: [] }
       : template(workflow.kind, workflow.id, workflow.name).steps.find(node => node.stage === stage)!;
     const proposed = { ...preset, agentId: catalog.agents.find(agent => agent.id === preset.agentId)?.id ?? null };
@@ -279,7 +293,8 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
               <Text style={styles.muted}>Workflow to call after this one succeeds</Text>
               {callTarget && callTarget.kind !== "default" && !nodes.enabled("push") &&
                 <Text style={styles.muted}>Enable Push here if this is the first workflow in the run.</Text>}
-              <Choices items={catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId)).map(item => ({
+              <Choices items={catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId)
+                && (integrationVisible(item) || item.id === step.targetWorkflowId)).map(item => ({
                 id: item.id, name: item.enabled ? item.name : `${item.name} (off)`,
               }))} selected={step.targetWorkflowId ? [step.targetWorkflowId] : []}
                 empty="Create another workflow to use this step."
@@ -294,7 +309,8 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
                   const target = catalog.workflows.find(item => item.id === step.routes?.[route]);
                   return target && target.kind !== "default" ? <WorkflowIntegrationWarning kinds={[target.kind]} /> : null;
                 })()}
-                <Choices items={catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId))
+                <Choices items={catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId)
+                  && (integrationVisible(item) || item.id === step.routes?.[route]))
                   .map(item => ({ id: item.id, name: item.enabled ? item.name : `${item.name} (off)` }))}
                   selected={step.routes?.[route] ? [step.routes[route]!] : []}
                   empty="Create another workflow to use this route."
@@ -308,7 +324,8 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
             </>}
             {agentStages.has(step.stage) && <>
               <Text style={styles.muted}>Agent</Text>
-              <Choices items={catalog.agents} selected={step.agentId ? [step.agentId] : []}
+              <Choices items={visibleAgents.some(agent => agent.id === step.agentId) ? visibleAgents
+                : [...visibleAgents, ...catalog.agents.filter(agent => agent.id === step.agentId)]} selected={step.agentId ? [step.agentId] : []}
                 empty="Add an agent in Library." change={agentId => updateStep({ ...step, agentId })} />
               {step.agentId && !step.enabled && <Action label="Detach agent" onPress={() => updateStep({ ...step, agentId: null })} />}
             </>}
@@ -415,7 +432,9 @@ export function Library({ catalog, edit, cwd, wide }: {
   const selectedAgent = kind === "agents" ? agents.find(agent => agent.id === id) : undefined;
   const selectedSkill = kind === "skills" ? skills.find(skill => skill.id === id) : undefined;
   const selectedHook = kind === "hooks" ? hooks.find(hook => hook.id === id) : undefined;
-  const items = catalog[kind];
+  const integrationVisible = useIntegrationVisibility();
+  const visibleAgents = agents.filter(agent => !agent.hidden && integrationVisible(agent));
+  const items = kind === "agents" ? visibleAgents : catalog[kind];
   const entry = selectedAgent ?? selectedSkill ?? selectedHook;
   const category = categories[kind];
   const usedBy = selectedAgent
@@ -430,7 +449,7 @@ export function Library({ catalog, edit, cwd, wide }: {
   const updateSkill = (next: Skill) => edit({ ...catalog, skills: replace(skills, next) });
   const updateHook = (next: Hook) => edit({ ...catalog, hooks: replace(hooks, next) });
   const add = () => {
-    const key = makeId(items, kind);
+    const key = makeId(catalog[kind], kind);
     if (kind === "agents") edit({ ...catalog, agents: [...agents, { id: key, name: "New agent", provider: "codex", mode: "", instructions: "", skills: [] }] });
     if (kind === "skills") edit({ ...catalog, skills: [...skills, { id: key, name: "New skill", instructions: "" }] });
     if (kind === "hooks") edit({ ...catalog, hooks: [...hooks, { id: key, name: "New hook", enabled: false, command: commandDefaults() }] });
