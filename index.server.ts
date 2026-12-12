@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { configurationRead, pluginGuide, agentToolGuidance, type Configuration } from "./shared/plugin-info";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
-import { workflowLibrary } from "./shared/builder";
+import { workflowAvailable, workflowChain, workflowLibrary } from "./shared/builder";
 import { agentToolsSettings, catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, workflowRunAgentLabel } from "./shared/catalog";
+import { resolveWorkflowInputs } from "./shared/inputs";
 import { integrationSettings, tokenStatus } from "./shared/integrations";
 import { approvePush, executeStep, read, resume, start, stop, type RunInput } from "./shared/workflow";
 import { createCatalogStore } from "./server/catalog";
@@ -25,10 +26,25 @@ export default function contribute(server: PluginServerContext) {
   const schedules = createSchedules(async (schedule, context) => {
     const result = await startRun({
       target: schedule.target, checkoutMode: schedule.checkoutMode, workflowId: schedule.workflowId,
-      objective: schedule.objective, parameters: schedule.parameters, title: "", remote: "origin", jobs: [], waitMinutes: 30,
+      objective: schedule.objective, parameters: schedule.parameters, title: schedule.title ?? "", remote: schedule.remote ?? "origin",
+      jobs: schedule.jobs ?? [], waitMinutes: schedule.waitMinutes ?? 30, agentOverrides: schedule.agentOverrides,
     }, context);
     return { id: result.id };
-  }, id => runs.read(id));
+  }, id => runs.read(id), undefined, undefined, async schedule => {
+    const { values } = await catalog.read();
+    const workflow = values.workflows.find(item => item.id === schedule.workflowId);
+    if (!workflow?.enabled) throw new Error("Choose an enabled workflow before scheduling it.");
+    const projectId = schedule.target.kind === "project" ? schedule.target.projectId : undefined;
+    if (!workflowAvailable(workflow, projectId)) throw new Error("This workflow is available only in its Paseo project. Choose that project as the schedule location.");
+    const chains = ([undefined, "github", "gitlab"] as const).map(route => workflowChain(values, workflow, route));
+    const issue = chains.find(chain => chain.issue)?.issue;
+    if (issue) throw new Error(issue);
+    const workflows = [...new Map(chains.flatMap(chain => chain.workflows).map(item => [item.id, item])).values()];
+    const parameters = resolveWorkflowInputs(workflows, schedule.parameters);
+    if (workflows.some(item => item.kind === "default") && !schedule.objective && !Object.keys(parameters).length) {
+      throw new Error("Enter a task or workflow input values before scheduling this workflow.");
+    }
+  });
 
   const startRun = async (input: RunInput, context: PluginHandlerContext) => {
     const [saved, configured] = await Promise.all([catalog.read(), integrations.read()]);

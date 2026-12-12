@@ -194,7 +194,7 @@ export function WorkflowCanvas({ steps, kind, agents, callTarget, selected, acti
     <ScrollView horizontal onLayout={event => setViewport(event.nativeEvent.layout.width)}
       style={{ backgroundColor: colors.canvas }} showsHorizontalScrollIndicator>
       <View style={[{ width, height, backgroundColor: colors.canvas }, dots]} accessibilityLabel="Workflow diagram">
-        {main.length > 0 && <LaneLabel text={defaultFlow ? (deliveryOnly ? "DELIVERY" : "VERIFICATION") : kind === "github" ? "PULL REQUEST" : "MERGE REQUEST"}
+        {main.length > 0 && <LaneLabel text={defaultFlow ? (deliveryOnly ? "DELIVERY" : "WORKFLOW STEPS") : kind === "github" ? "PULL REQUEST" : "MERGE REQUEST"}
           x={first - cardWidth / 2} y={23} />}
         {main.length === 0 && !fix && <Text style={[styles.body, { margin: 24 }]}>Add a step to start this workflow.</Text>}
         <RowEdges row={main} />

@@ -69,8 +69,8 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
   const allShown = filtered.length > 0 && filtered.every(item => selectionIds.has(item.id));
   const someShown = filtered.some(item => selectionIds.has(item.id));
   const callersFor = (ids: Set<string>) => workflows.filter(item => {
-    const target = workflowNodes(item).get("call")?.targetWorkflowId;
-    return !ids.has(item.id) && target && ids.has(target);
+    const call = workflowNodes(item).get("call");
+    return !ids.has(item.id) && [call?.targetWorkflowId, ...Object.values(call?.routes ?? {})].some(target => target && ids.has(target));
   });
   const callers = callersFor(selectionIds);
   const deleting = workflows.filter(item => deleteIds.includes(item.id));

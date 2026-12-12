@@ -7,6 +7,7 @@ import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catal
 import { FlowEditor, Library, makeWorkflow } from "./builder";
 import { Action, Section } from "./controls";
 import { Runs } from "./runs";
+import type { Schedule } from "../shared/schedules";
 import { Schedules } from "./schedules";
 import { RunSetup, type WorkspaceTarget } from "./run-setup";
 import { useSelectedProject } from "./projects";
@@ -16,8 +17,8 @@ import { integrationSettings } from "../shared/integrations";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { useIntegrationCredentials } from "./integrations";
 
-type Tab = "Runs" | "Schedules" | "Editor" | "Library";
-const tabs = { Runs: "List", Schedules: "CalendarClock", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
+type Tab = "Runs" | "Editor" | "Library";
+const tabs = { Runs: "List", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
 const templateNames: Record<WorkflowTemplate, string> = {
   empty: "New empty workflow", default: "New default workflow", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
 };
@@ -46,6 +47,8 @@ function Workbench({ workspace, hostId, openAgent }: {
   const [selected, select] = useState("");
   const [error, setError] = useState("");
   const [newRun, setNewRun] = useState(false);
+  const [editingSchedule, setEditingSchedule] = useState<Schedule>();
+  const [scheduleByDefault, setScheduleByDefault] = useState(false);
   const [initialWorkflow, setInitialWorkflow] = useState<string>();
   const [runId, setRunId] = useState<string>();
   const saving = useRef(false);
@@ -94,13 +97,14 @@ function Workbench({ workspace, hostId, openAgent }: {
     }
   };
   const setup = () => {
+    setEditingSchedule(undefined);
+    setScheduleByDefault(false);
     setInitialWorkflow(tab === "Editor" ? selectedWorkflow?.id : undefined);
     setTab("Runs");
     setNewRun(true);
   };
   const connectionError = connection.status === "error" ? connection.error.message
     : connection.status === "closed" ? "The workflow library disconnected." : "";
-  const settingsNeeded = tab !== "Runs" || newRun;
 
   return (
     <ScrollView onLayout={event => setWidth(event.nativeEvent.layout.width)}
@@ -135,7 +139,7 @@ function Workbench({ workspace, hostId, openAgent }: {
         </Pressable>)}
       </View>
       {error && <Text accessibilityLiveRegion="polite" selectable style={[styles.body, { color: colors.danger }]}>{error}</Text>}
-      {settingsNeeded && (!library || connectionError) && <Section title="Workflow library">
+      {(!library || connectionError) && <Section title="Workflow library">
         <Text style={styles.body}>{connectionError || "Loading workflows…"}</Text>
         {connectionError && <Action label="Reload library" onPress={() => reloadLibrary(previous => previous + 1)} />}
       </Section>}
@@ -169,12 +173,21 @@ function Workbench({ workspace, hostId, openAgent }: {
         </Section>}
       </>}
       {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} wide={width >= 800} />}
-      {tab === "Schedules" && library && <Schedules catalog={library} hostId={hostId}
-        viewRun={id => { setRunId(id); setTab("Runs"); }} />}
       {tab === "Runs" && (newRun ? library && <RunSetup catalog={library} hostId={hostId} workspace={workspace}
-        initialWorkflow={initialWorkflow} unsaved={Boolean(draft)}
+        initialWorkflow={initialWorkflow} initialSchedule={editingSchedule} scheduleByDefault={scheduleByDefault} unsaved={Boolean(draft)}
+        scheduled={() => setNewRun(false)}
         launched={run => { setRunId(run.id); setNewRun(false); }} cancel={() => setNewRun(false)} />
-        : <Runs runId={runId} choose={setRunId} openAgent={openAgent} newRun={setup} wide={width >= 785} />)}
+        : <>
+          <View style={styles.stack}>
+            <Text accessibilityRole="header" style={styles.heading}>Run activity</Text>
+            <Runs runId={runId} choose={setRunId} openAgent={openAgent} newRun={setup} wide={width >= 785} />
+          </View>
+          {library && <View style={{ borderTopWidth: 1, borderColor: colors.border, paddingTop: 20, marginTop: 8 }}>
+            <Schedules catalog={library} viewRun={setRunId}
+              add={() => { setup(); setScheduleByDefault(true); }}
+              edit={schedule => { setEditingSchedule(schedule); setNewRun(true); }} />
+          </View>}
+        </>)}
     </ScrollView>
   );
 }
