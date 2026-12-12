@@ -6,14 +6,18 @@ export function atlassianHasCredentials(service: AtlassianService) {
   return Boolean(process.env[atlassianServices[service].tokenVariable]?.trim());
 }
 
-const input = z.discriminatedUnion("operation", [
-  z.object({ operation: z.literal("search"), query: z.string().trim().min(1).max(4000) }),
-  z.object({ operation: z.literal("read"), id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }),
-]);
+// Provider tool schemas require an object at the root, not a union.
+const input = z.object({
+  operation: z.enum(["search", "read"]),
+  query: z.string().trim().min(1).max(4000).optional().describe("JQL or CQL; required for search."),
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional().describe("Issue key/ID or page ID; required for read."),
+}).refine(value => value.operation === "search" ? Boolean(value.query) : Boolean(value.id),
+  "Search requires query; read requires id.");
 
 export async function readAtlassian(service: AtlassianService, settings: Integrations,
   request: z.infer<typeof input>, signal: AbortSignal) {
   signal.throwIfAborted();
+  request = input.parse(request);
   const config = settings[service];
   const { name, tokenVariable, emailVariable } = atlassianServices[service];
   if (!config?.enabled) throw new Error(`${name} integration is off.`);
@@ -26,10 +30,10 @@ export async function readAtlassian(service: AtlassianService, settings: Integra
   const base = host.replace(/\/+$/, "");
   const jiraCloud = new URL(base).hostname.endsWith(".atlassian.net");
   const url = new URL(`${base}/${service === "jira" ? `rest/api/${jiraCloud ? "3" : "2"}` : "rest/api"}/${request.operation === "read"
-    ? `${service === "jira" ? "issue" : "content"}/${encodeURIComponent(request.id)}`
+    ? `${service === "jira" ? "issue" : "content"}/${encodeURIComponent(request.id!)}`
     : service === "jira" ? jiraCloud ? "search/jql" : "search" : "content/search"}`);
   if (request.operation === "search") {
-    url.searchParams.set(service === "jira" ? "jql" : "cql", request.query);
+    url.searchParams.set(service === "jira" ? "jql" : "cql", request.query!);
     url.searchParams.set(service === "jira" ? "maxResults" : "limit", "20");
   }
   if (service === "jira") url.searchParams.set("fields", "summary,description,status,issuetype,assignee,labels");

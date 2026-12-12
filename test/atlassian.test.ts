@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { z } from "zod";
 import { atlassianHasCredentials, atlassianTools, readAtlassian } from "../server/atlassian";
 import { forgeTokenEnvironment } from "../server/forge";
 import { defaultIntegrations, integrationHost, integrationSettings, type Integrations } from "../shared/integrations";
@@ -51,6 +52,11 @@ test("Atlassian reads use configured hosts, bounded searches, daemon credentials
   assert.equal(calls[3].url.pathname, "/jira/rest/api/2/issue/PROJ-1");
   assert.equal(new Headers(calls[3].options.headers).get("Authorization"), "Bearer jira-secret");
   const tools = atlassianTools(async () => settings);
+  for (const tool of tools) {
+    assert.equal(z.toJSONSchema(tool.input).type, "object", "Provider tools require object input schemas.");
+    assert.equal(tool.input.safeParse({ operation: "search" }).success, false);
+    assert.equal(tool.input.safeParse({ operation: "read" }).success, false);
+  }
   assert.equal(tools[0].input.safeParse({ operation: "read", id: "../other" }).success, false);
   settings.jira!.enabled = false;
   const context = { signal } as Parameters<typeof tools[0]["execute"]>[1];
