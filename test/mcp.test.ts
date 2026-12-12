@@ -52,7 +52,7 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
   assert.equal(await openAgent({ request: { ...request, mcpServers: nativeMcp, labels: { [workflowRunAgentLabel]: "true" } } }), undefined,
     "Workflow agents keep their native MCP configuration without plugin reference adapters.");
   const injected = await openAgent({ request: { ...request, mcpServers: nativeMcp } });
-  assert.equal(injected?.tools.length, 10);
+  assert.equal(injected?.tools.length, 11);
   assert.equal(injected?.appendSystemPrompt?.[0], "Existing provider instructions");
   assert.match(injected?.appendSystemPrompt?.at(-1) ?? "", /read_configuration/);
   assert.deepEqual(request.appendSystemPrompt, ["Existing provider instructions"], "Original instructions stay untouched");

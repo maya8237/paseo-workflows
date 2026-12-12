@@ -47,3 +47,9 @@ Source review confirmed the Schedule a run shortcut initializes Schedule mode be
 - Git/CI tests do not prove access to the user’s live GitHub/GitLab instance.
 - Source-level non-Git read-only edit checks compare `undefined` trees, so checkout edit detection there relies on provider sandbox behavior. Git-backed planner/reviewer/fetch edit guards are tested.
 - Desktop checks covered available Chromium width, not every mobile/native device or theme. No claim that every possible configuration was executed.
+
+## Provider Library and editor follow-up
+
+`npm run check` passed TypeScript, ESLint, and all **55 tests** after adding provider Library discovery (`/workspace/scratch/provider-check.log`). Five independent provider tests cover YAML/TOML definitions, installed Claude plugin scope, native hook metadata, Codex system skills, project inheritance, source deduplication, rereading changed files, malformed sibling survival, file bounds, and invalid paths. They verify unrelated settings are excluded and discovery never executes hooks. A malformed referenced Codex agent initially suppressed valid siblings; per-file error handling fixes this and the regression passes.
+
+The editor no longer has a duplicate Workflow settings shortcut above the canvas or an Edit settings component dropdown. Diagram selection opens the step inspector; one Workflow control returns to general settings. Desktop inspection confirmed the simplified inspector and canvas header. Provider activation and actual use remain native-runtime boundaries; discovery lists configured standard files, not a complete live provider inventory.

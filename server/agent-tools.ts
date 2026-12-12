@@ -1,4 +1,6 @@
 import { defineAgentTool, type AgentToolContext, type AgentToolResult, type PluginHandlerContext } from "@getpaseo/plugin/server";
+import { providerLibraryRead } from "../shared/provider-library";
+import { readProviderLibrary } from "./provider-library";
 import { z } from "zod";
 import { agent, commandStages, hook, ifCheck, skill, stages, step, template, workflow, workflowNodes, type Catalog, type Workflow } from "../shared/builder";
 import type { Configuration } from "../shared/plugin-info";
@@ -208,6 +210,8 @@ export function workflowTools(deps: ToolDeps) {
         if (input.op === "delete") return { text: "Deleted workflow schedule.", structuredContent: { schedules: await deps.schedules.delete(input.scheduleId!) } };
         return { text: `${input.enabled ? "Enabled" : "Paused"} workflow schedule.`, structuredContent: { schedules: await deps.schedules.setEnabled(input.scheduleId!, input.enabled!) } };
       }),
+    tool("read_provider_library", "Discover configured Claude/Codex skills, agents, and native hooks from standard host files. Optional absolute cwd includes inherited project definitions. Read-only; does not execute hooks or restart sessions. Returns sources, definitions and warnings, not a complete live provider inventory.",
+      providerLibraryRead.input, async ({ cwd }) => ({ structuredContent: await readProviderLibrary(cwd) })),
     tool("execute_step", "Execute an Implement If check and its selected hooks in a temporary Git checkout. Returns pass/fail and output. The target defaults to the current workspace.",
       stepInput, async ({ target, ...input }, { agent, paseo, signal }) => {
         const { values } = await deps.catalog.read();

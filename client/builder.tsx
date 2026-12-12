@@ -8,8 +8,9 @@ import {
   type WorkflowTemplate, type Agent, type Catalog, type Command, type Hook, type IfCheck, type Skill, type Stage, type Step, type Workflow,
 } from "../shared/builder";
 import { executeStep, type RunInput } from "../shared/workflow";
-import { Action, Checklist, Choices, Field, Section, Toggle, CompactSelect } from "./controls";
+import { Action, Checklist, Choices, Field, Section, Toggle } from "./controls";
 import { useWorkflowTheme } from "./theme";
+import { ProviderLibrary } from "./provider-library";
 import { AgentFields } from "./agent-fields";
 import { ProjectChoices } from "./projects";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
@@ -260,7 +261,6 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
           <View style={styles.row}>
             {nodes.available.length > 0 && <Action label="Add step" icon="Plus" quiet active={adding}
               onPress={() => setAdding(value => !value)} />}
-            <Action label="Workflow settings" icon="Settings2" quiet active={!step} onPress={() => select(null)} />
           </View>
         </View>
         {adding && nodes.available.length > 0 && <View style={[styles.row, { padding: 12 }]}>
@@ -278,10 +278,11 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
       <View style={[{ borderRadius: 14, borderWidth: 1, borderColor: colors.border,
         backgroundColor: colors.panel, minWidth: 0 }, wide && { width: 340 }, stickyCanvas]}>
         <View style={{ padding: 10, borderBottomWidth: 1, borderColor: colors.border }}>
-          <CompactSelect label="Edit settings" value={step?.stage ?? "workflow"}
-            options={[{ value: "workflow", label: "Workflow settings" },
-              ...nodes.ordered.map(node => ({ value: node.stage, label: stageLabel(node.stage, workflow.kind) }))]}
-            onValueChange={value => select(value === "workflow" ? null : value as Stage)} />
+          <View style={styles.row}>
+            <Action label="Workflow" icon="Settings2" active={!step} onPress={() => select(null)} />
+            {step && <Text style={[styles.body, { fontWeight: "700", flexShrink: 1 }]}>{stageLabel(step.stage, workflow.kind)}</Text>}
+          </View>
+          <Text style={[styles.muted, { marginTop: 6 }]}>Click a step in the diagram to edit it. Choose Workflow for general settings.</Text>
         </View>
         <ScrollView nestedScrollEnabled style={{ maxHeight: Math.max(240, height - 300) }}
           keyboardShouldPersistTaps="handled">
@@ -471,6 +472,7 @@ export function Library({ catalog, edit, cwd, wide }: {
   catalog: Catalog; edit: (next: Catalog) => void; cwd?: string; wide: boolean;
 }) {
   const { colors, styles, focus } = useWorkflowTheme();
+  const [source, setSource] = useState<"workflow" | "provider">("workflow");
   const [kind, setKind] = useState<LibraryKind>("agents");
   const [id, select] = useState<string | null>(null);
   const agents = catalog.agents;
@@ -525,6 +527,12 @@ export function Library({ catalog, edit, cwd, wide }: {
           </Pressable>;
         })}
       </View>
+      <View style={styles.row}>
+        <Action label="Workflow library" active={source === "workflow"} onPress={() => setSource("workflow")} />
+        <Action label="From providers" active={source === "provider"} onPress={() => setSource("provider")} />
+      </View>
+      {source === "provider" ? <ProviderLibrary kind={kind} cwd={cwd} /> : <>
+      <Text style={styles.muted}>Entries you create and assign to workflow steps. Choose From providers to discover native Claude/Codex definitions.</Text>
       <View style={wide ? styles.split : styles.stack}>
         <View style={[styles.section, wide && { width: 242 }, { gap: 9, padding: 12 }]}>
           <View style={styles.row}><Action label={category.add} icon="Plus" primary onPress={add} /></View>
@@ -567,6 +575,7 @@ export function Library({ catalog, edit, cwd, wide }: {
           </>}
         </View>
       </View>
+      </>}
     </View>
   );
 }

@@ -1,3 +1,5 @@
+import { providerLibraryRead } from "./shared/provider-library";
+import { readProviderLibrary } from "./server/provider-library";
 import { z } from "zod";
 import { configurationRead, pluginGuide, agentToolGuidance, type Configuration } from "./shared/plugin-info";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
@@ -14,6 +16,7 @@ import { createSchedules } from "./server/schedules";
 import { schedulesRead, schedulesSave, schedulesDelete, schedulesSetEnabled } from "./shared/schedules";
 
 export default function contribute(server: PluginServerContext) {
+  server.handle(providerLibraryRead, ({ cwd }) => readProviderLibrary(cwd));
   const legacy = server.registerSettings(workflowLibrary);
   const catalog = createCatalogStore(async () => {
     const saved = await legacy.read();
