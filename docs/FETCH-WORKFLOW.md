@@ -38,7 +38,7 @@ To start through the plugin’s agent tool, read the catalog to get the workflow
 }
 ```
 
-Scheduled runs store these same parameters. Open **Workflows → Tools** or call `paseo_workflows_read_configuration` for live tool schemas and configuration guidance.
+Scheduled runs store these same parameters. Agents automatically receive tool descriptions and discovery guidance; they can call `paseo_workflows_read_configuration` for current configuration. Users do not need to select tools.
 
 Automated tests use the real workflow runner, Git worktrees, command checks, inputs, and workflow calls. Provider MCP calls and model replies are scripted; they do not verify a live external service or provider login:
 

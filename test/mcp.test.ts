@@ -44,7 +44,7 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
   const request: PluginSessionOpenRequest = {
     agentId: "user-agent", workspaceId: null, provider: "claude", cwd: home, title: null,
     purpose: "interactive", reason: "create", background: false, labels: {}, metadata: {},
-    tools: [], env: {}, mcpServers: {},
+    tools: [], env: {}, mcpServers: {}, appendSystemPrompt: ["Existing provider instructions"],
   };
   assert.equal(await openAgent({ request: { ...request, background: true } }), undefined);
   assert.equal(await openAgent({ request: { ...request, purpose: "history" } }), undefined);
@@ -53,6 +53,9 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
     "Workflow agents keep their native MCP configuration without plugin reference adapters.");
   const injected = await openAgent({ request: { ...request, mcpServers: nativeMcp } });
   assert.equal(injected?.tools.length, 10);
+  assert.equal(injected?.appendSystemPrompt?.[0], "Existing provider instructions");
+  assert.match(injected?.appendSystemPrompt?.at(-1) ?? "", /read_configuration/);
+  assert.deepEqual(request.appendSystemPrompt, ["Existing provider instructions"], "Original instructions stay untouched");
   assert.deepEqual(injected?.mcpServers, nativeMcp, "Management tools must preserve configured provider MCP servers.");
   assert.deepEqual(request.tools, [], "The original request is not mutated.");
   for (const tool of injected!.tools) {

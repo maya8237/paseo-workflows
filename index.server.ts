@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { configurationRead, pluginGuide, type Configuration } from "./shared/plugin-info";
+import { configurationRead, pluginGuide, agentToolGuidance, type Configuration } from "./shared/plugin-info";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { workflowLibrary } from "./shared/builder";
 import { agentToolsSettings, catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, workflowRunAgentLabel } from "./shared/catalog";
@@ -73,7 +73,8 @@ export default function contribute(server: PluginServerContext) {
   server.addHook("agent.open.before", async ({ request }, context) => {
     schedules.setContext(context);
     if (request.purpose !== "interactive" || request.background || request.labels[workflowRunAgentLabel] || !await enabled()) return;
-    return { ...request, tools: [...request.tools, ...tools] };
+    return { ...request, tools: [...request.tools, ...tools],
+      appendSystemPrompt: [...(request.appendSystemPrompt ?? []), agentToolGuidance] };
   });
 
   server.handle(saveCatalog, ({ revision, values }) => catalog.update(revision, () => values));
