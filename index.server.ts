@@ -1,12 +1,13 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { workflowLibrary } from "./shared/builder";
 import { agentToolsSettings, catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, workflowRunAgentLabel } from "./shared/catalog";
-import { integrationSettings, tokenStatus } from "./shared/integrations";
+import { atlassianServices, integrationSettings, tokenStatus, type AtlassianService } from "./shared/integrations";
 import { approvePush, executeStep, read, resume, start, stop, type RunInput } from "./shared/workflow";
 import { createCatalogStore } from "./server/catalog";
 import { workflowTools } from "./server/agent-tools";
 import { forgeHasCredentials } from "./server/forge";
 import { createWorkflowRuns } from "./server/runs";
+import { atlassianHasCredentials, atlassianTools } from "./server/atlassian";
 
 export default function contribute(server: PluginServerContext) {
   const legacy = server.registerSettings(workflowLibrary);
@@ -34,7 +35,20 @@ export default function contribute(server: PluginServerContext) {
     return saved.status === "ready" && saved.values.enabled;
   };
   const tools = workflowTools({ catalog, runs, startRun, resumeRun, enabled });
+  const referenceTools = atlassianTools(async () => {
+    const saved = await integrations.read();
+    if (saved.status !== "ready") throw new Error("Integration settings are unavailable.");
+    return saved.values;
+  });
   server.addHook("agent.open.before", async ({ request }) => {
+    if (request.labels[workflowRunAgentLabel]) {
+      const saved = await integrations.read();
+      if (saved.status !== "ready") return;
+      const available = referenceTools.filter(tool => (Object.keys(atlassianServices) as AtlassianService[])
+        .some(service => tool.name === `paseo_workflows_${service}` && saved.values[service]?.enabled));
+      if (available.length) return { ...request, tools: [...request.tools, ...available] };
+      return;
+    }
     if (request.purpose !== "interactive" || request.background || request.labels[workflowRunAgentLabel] || !await enabled()) return;
     return { ...request, tools: [...request.tools, ...tools] };
   });
@@ -69,7 +83,7 @@ export default function contribute(server: PluginServerContext) {
     const [github, gitlab] = await Promise.all([
       forgeHasCredentials("github"), forgeHasCredentials("gitlab"),
     ]);
-    return { github, gitlab };
+    return { github, gitlab, jira: atlassianHasCredentials("jira"), confluence: atlassianHasCredentials("confluence") };
   });
   server.handle(start, startRun);
   return runs.dispose;

@@ -23,13 +23,14 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
   const registered = new Map<string, (input: unknown, context: unknown) => unknown>();
   let openAgent: ((input: { request: PluginSessionOpenRequest }) => Promise<PluginSessionOpenRequest | undefined>) | undefined;
   let enabled = true;
+  const jira = { enabled: false, host: "https://jira.example.com" };
   const legacy = workflowLibrary.schema.parse({});
   legacy.workflows[0].name = "Existing Default";
   const dispose = contribute({
     registerSettings: ({ id }: { id: string }) => ({
       read: async () => ({
         status: "ready", revision: "legacy-revision",
-        values: id === "workflow-library" ? legacy : id === "agent-tools" ? { enabled } : { github: true, gitlab: true },
+        values: id === "workflow-library" ? legacy : id === "agent-tools" ? { enabled } : { github: true, gitlab: true, jira },
       }),
     }),
     handle: (contract: { name: string }, fn: (input: unknown, context: unknown) => unknown) => registered.set(contract.name, fn),
@@ -48,6 +49,11 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
   assert.equal(await openAgent({ request: { ...request, labels: { [workflowRunAgentLabel]: "true" } } }), undefined);
   const injected = await openAgent({ request });
   assert.equal(injected?.tools.length, 7);
+  jira.enabled = true;
+  const workflowRequest = { ...request, labels: { [workflowRunAgentLabel]: "true" } };
+  const references = await openAgent({ request: workflowRequest });
+  assert.deepEqual(references?.tools.map(tool => tool.name), ["paseo_workflows_jira"]);
+  assert.equal((await openAgent({ request }))?.tools.length, 7, "Reference tools are only added to workflow agents.");
   const context = { paseo: {} } as PluginHandlerContext;
   const toolContext = {
     ...context,
@@ -55,6 +61,10 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
       parentAgentId: null, background: false, metadata: {} },
     signal: new AbortController().signal,
   } satisfies AgentToolContext;
+  jira.enabled = false;
+  const reference = references!.tools[0];
+  const blocked = await reference.execute(reference.input.parse({ operation: "read", id: "PROJ-1" }), toolContext);
+  assert.equal(blocked.isError, true, "Disabling an integration blocks tools already attached to agents.");
   const call = (name: string, input: unknown = {}) => {
     const tool = injected?.tools.find(item => item.name === `paseo_workflows_${name}`);
     assert.ok(tool, name);
