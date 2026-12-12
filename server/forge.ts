@@ -1,5 +1,5 @@
 import type { DeliveryOptions, RunJob } from "../shared/workflow";
-import { atlassianServices, forges, type Forge } from "../shared/integrations";
+import { forges, type Forge } from "../shared/integrations";
 
 export type ChangeRequest = { number: number; label: string; url: string };
 export type FailedCheck = { name: string; url: string; diagnostics: () => Promise<string> };
@@ -35,7 +35,6 @@ export function jobPhase(state: string, completed = false): RunJob["phase"] {
 export function forgeTokenEnvironment<T extends string | undefined>(replacement: T): Record<string, T> {
   const variables = [
     ...Object.values(forges).flatMap(({ tokenVariables }) => [...tokenVariables]),
-    ...Object.values(atlassianServices).flatMap(({ tokenVariable, emailVariable }) => [tokenVariable, emailVariable]),
   ];
   return Object.fromEntries(variables.map(name => [name, replacement]));
 }

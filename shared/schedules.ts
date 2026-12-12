@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { inputValues } from "./inputs";
 
 const id = z.string().min(1).max(120);
 const target = z.discriminatedUnion("kind", [
@@ -17,6 +18,7 @@ const cadence = z.discriminatedUnion("kind", [
 ]);
 export const scheduleDraft = z.object({
   id: id.optional(), name: z.string().trim().min(1).max(120), workflowId: z.string().min(1).max(80), target,
+  parameters: inputValues.optional(),
   objective: z.string().trim().min(1).max(16000), checkoutMode: z.enum(["worktree", "current"]).default("worktree"), cadence,
 });
 const schedule = scheduleDraft.extend({

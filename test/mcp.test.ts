@@ -4,33 +4,34 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
+import { z } from "zod";
 import type { AgentToolContext, PluginHandlerContext, PluginServerContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import contribute from "../index.server";
 import { workflowLibrary, type Catalog } from "../shared/builder";
 import { workflowRunAgentLabel, type CatalogSnapshot } from "../shared/catalog";
 import { git } from "../server/git";
+import { configurationRead, type Configuration } from "../shared/plugin-info";
 
 test("Paseo tools share the editor catalog, enforce revisions, and run the saved workflow", async t => {
   const home = await mkdtemp(join(tmpdir(), "paseo-catalog-"));
-  const previousHome = process.env.PASEO_HOME;
-  process.env.PASEO_HOME = home;
+  const previousEnvironment = process.env;
+  const secret = "test-credential-value-must-never-appear-in-discovery";
+  process.env = { ...process.env, PASEO_HOME: home, GH_TOKEN: secret, GITLAB_TOKEN: secret };
   t.after(async () => {
-    if (previousHome === undefined) delete process.env.PASEO_HOME;
-    else process.env.PASEO_HOME = previousHome;
+    process.env = previousEnvironment;
     await rm(home, { force: true, recursive: true });
   });
 
   const registered = new Map<string, (input: unknown, context: unknown) => unknown>();
   let openAgent: ((input: { request: PluginSessionOpenRequest }) => Promise<PluginSessionOpenRequest | undefined>) | undefined;
   let enabled = true;
-  const jira = { enabled: false, host: "https://jira.example.com" };
   const legacy = workflowLibrary.schema.parse({});
   legacy.workflows[0].name = "Existing Default";
   const dispose = contribute({
     registerSettings: ({ id }: { id: string }) => ({
       read: async () => ({
         status: "ready", revision: "legacy-revision",
-        values: id === "workflow-library" ? legacy : id === "agent-tools" ? { enabled } : { github: true, gitlab: true, jira },
+        values: id === "workflow-library" ? legacy : id === "agent-tools" ? { enabled } : { github: true, gitlab: true },
       }),
     }),
     handle: (contract: { name: string }, fn: (input: unknown, context: unknown) => unknown) => registered.set(contract.name, fn),
@@ -46,14 +47,20 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
     tools: [], env: {}, mcpServers: {},
   };
   assert.equal(await openAgent({ request: { ...request, background: true } }), undefined);
-  assert.deepEqual((await openAgent({ request: { ...request, labels: { [workflowRunAgentLabel]: "true" } } }))?.tools.map(tool => tool.name), ["paseo_workflows_github", "paseo_workflows_gitlab"]);
-  const injected = await openAgent({ request });
-  assert.equal(injected?.tools.length, 8);
-  jira.enabled = true;
-  const workflowRequest = { ...request, labels: { [workflowRunAgentLabel]: "true" } };
-  const references = await openAgent({ request: workflowRequest });
-  assert.deepEqual(references?.tools.map(tool => tool.name), ["paseo_workflows_jira", "paseo_workflows_github", "paseo_workflows_gitlab"]);
-  assert.equal((await openAgent({ request }))?.tools.length, 8, "Reference tools are only added to workflow agents.");
+  assert.equal(await openAgent({ request: { ...request, purpose: "history" } }), undefined);
+  const nativeMcp = { reference: { type: "stdio" as const, command: "configured-provider-mcp", args: [] } };
+  assert.equal(await openAgent({ request: { ...request, mcpServers: nativeMcp, labels: { [workflowRunAgentLabel]: "true" } } }), undefined,
+    "Workflow agents keep their native MCP configuration without plugin reference adapters.");
+  const injected = await openAgent({ request: { ...request, mcpServers: nativeMcp } });
+  assert.equal(injected?.tools.length, 10);
+  assert.deepEqual(injected?.mcpServers, nativeMcp, "Management tools must preserve configured provider MCP servers.");
+  assert.deepEqual(request.tools, [], "The original request is not mutated.");
+  for (const tool of injected!.tools) {
+    const schema = z.toJSONSchema(tool.input);
+    assert.equal(schema.type, "object", tool.name);
+    assert.equal(schema.oneOf, undefined, `${tool.name} has a root union`);
+    assert.equal(schema.anyOf, undefined, `${tool.name} has a root union`);
+  }
   const context = { paseo: {} } as PluginHandlerContext;
   const toolContext = {
     ...context,
@@ -61,16 +68,39 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
       parentAgentId: null, background: false, metadata: {} },
     signal: new AbortController().signal,
   } satisfies AgentToolContext;
-  jira.enabled = false;
-  const reference = references!.tools[0];
-  const blocked = await reference.execute(reference.input.parse({ operation: "read", id: "PROJ-1" }), toolContext);
-  assert.equal(blocked.isError, true, "Disabling an integration blocks tools already attached to agents.");
   const call = (name: string, input: unknown = {}) => {
     const tool = injected?.tools.find(item => item.name === `paseo_workflows_${name}`);
     assert.ok(tool, name);
     return tool.execute(tool.input.parse(input), toolContext);
   };
   assert.ok(injected?.tools.some(item => item.name === "paseo_workflows_manage_schedules"));
+  const configurationResult = await call("read_configuration");
+  assert.equal(configurationResult.isError, undefined, configurationResult.text);
+  const configuration = configurationRead.output.parse(configurationResult.structuredContent);
+  assert.deepEqual(configuration.tools.map(tool => tool.name), injected!.tools.map(tool => tool.name));
+  assert.ok(configuration.tools.every(tool => tool.enabled && tool.scope === "interactive management chat"));
+  for (const tool of injected!.tools) {
+    assert.deepEqual(configuration.tools.find(item => item.name === tool.name)?.inputSchema, z.toJSONSchema(tool.input));
+  }
+  assert.deepEqual(configuration.credentials, { github: true, gitlab: true });
+  assert.ok(!JSON.stringify(configuration).includes(secret), "Discovery must never return credential values.");
+  assert.deepEqual(configuration.settings.find(item => item.id === "integrations")?.values, { github: true, gitlab: true });
+  const appearance = configuration.settings.find(item => item.id === "appearance");
+  assert.equal(appearance?.scope, "device");
+  assert.equal(appearance?.status, "device-only");
+  assert.equal(appearance?.values, undefined);
+  assert.match(configuration.guide, /settings to server tools as read-only/);
+  assert.match(configuration.guide, /Device appearance is not readable/);
+  assert.match(configuration.guide, /MCP tools configured in the selected Codex\/Claude provider/);
+  assert.deepEqual(configuration.schedules, []);
+  assert.ok(registered.has("configuration.read"));
+  const scheduleTool = injected!.tools.find(item => item.name === "paseo_workflows_manage_schedules")!;
+  for (const input of [{}, { op: "save" }, { op: "delete" }, { op: "set_enabled", scheduleId: "sample" }, { op: "set_enabled", enabled: false }]) {
+    assert.equal(scheduleTool.input.safeParse(input).success, false, JSON.stringify(input));
+  }
+  assert.equal(scheduleTool.input.safeParse({ op: "set_enabled", scheduleId: "sample", enabled: false }).success, true);
+  const listedSchedules = await call("manage_schedules", { op: "list" });
+  assert.deepEqual(listedSchedules.structuredContent, { schedules: [] });
 
   const subscription = new AbortController();
   const snapshots: CatalogSnapshot[] = [];
@@ -117,11 +147,29 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
   assert.match(await readFile(join(home, "plugin-data", "paseo-workflows", "catalog.json"), "utf8"), /example-skill/);
   await assert.rejects(async () => registered.get("catalog.save")!(initial, context), /library changed/);
 
+  const renamed = await call("edit_catalog", { revision: saved.revision, operations: [
+    { op: "upsert_workflow", workflow: { ...saved.values.workflows.find(item => item.id === "test-workflow")!, name: "Renamed workflow" } },
+  ] });
+  assert.equal(renamed.isError, undefined, renamed.text);
+  const history = await call("catalog_history", { operation: "list", workflowId: "test-workflow" });
+  const versions = (history.structuredContent as { versions: { revision: string; workflow: { name: string } }[] }).versions;
+  const version = versions.find(item => item.workflow.name === "Test workflow");
+  assert.ok(version);
+  const historyTool = injected!.tools.find(item => item.name === "paseo_workflows_catalog_history")!;
+  assert.equal(historyTool.input.safeParse({ operation: "restore", workflowId: "test-workflow" }).success, false);
+  const staleRestore = await call("catalog_history", { operation: "restore", workflowId: "test-workflow", revision: saved.revision, version: version.revision });
+  assert.equal(staleRestore.isError, true, "History restore rejects stale catalog revisions.");
+  const restored = await call("catalog_history", { operation: "restore", workflowId: "test-workflow",
+    revision: (renamed.structuredContent as CatalogSnapshot).revision, version: version.revision });
+  assert.equal(restored.isError, undefined, restored.text);
+  const active = restored.structuredContent as CatalogSnapshot;
+  assert.equal(active.values.workflows.find(item => item.id === "test-workflow")?.name, "Test workflow");
+
   const broken = await call("edit_catalog", {
-    revision: saved.revision, operations: [{ op: "delete_skill", id: "example-skill" }],
+    revision: active.revision, operations: [{ op: "delete_skill", id: "example-skill" }],
   });
   assert.equal(broken.isError, true);
-  assert.equal(((await call("read_catalog")).structuredContent as CatalogSnapshot).revision, saved.revision);
+  assert.equal(((await call("read_catalog")).structuredContent as CatalogSnapshot).revision, active.revision);
   const target = { kind: "directory", path: repo };
   const trial = await call("execute_step", { workflowId: "test-workflow", check, target });
   assert.equal(trial.isError, undefined, trial.text);
@@ -137,9 +185,9 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
     const state = (run.structuredContent as { selected: { phase: string } }).selected.phase;
     return state === "succeeded" ? state : undefined;
   });
-  const changed: Catalog = { ...saved.values, skills: saved.values.skills.map(skill =>
+  const changed: Catalog = { ...active.values, skills: active.values.skills.map(skill =>
     ({ ...skill, name: "Edited in the UI" })) };
-  const manual = await registered.get("catalog.save")!({ revision: saved.revision, values: changed }, context) as CatalogSnapshot;
+  const manual = await registered.get("catalog.save")!({ revision: active.revision, values: changed }, context) as CatalogSnapshot;
   assert.equal(((await call("read_catalog")).structuredContent as CatalogSnapshot).revision, manual.revision);
   const waiting = await call("edit_catalog", { revision: manual.revision, operations: [
     { op: "upsert_step", workflowId: "test-workflow", step: { stage: "check", enabled: true,
@@ -160,6 +208,9 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
   });
   enabled = false;
   assert.equal((await call("read_catalog")).isError, true);
+  assert.equal((await call("read_configuration")).isError, true, "Disabling management also revokes previously attached discovery tools.");
+  const disabledConfiguration = await registered.get("configuration.read")!({}, context) as Configuration;
+  assert.ok(disabledConfiguration.tools.every(tool => !tool.enabled), "The settings UI can still inspect disabled tool metadata.");
   assert.equal(await openAgent({ request }), undefined);
   subscription.abort();
   await observing;

@@ -4,6 +4,8 @@ import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { workflowAgents, workflowAvailable, workflowChain, workflowLaunchIssue, workflowNodes, type AgentConfig, type Catalog, type Stage } from "../shared/builder";
 import { integrationIssue, integrationSettings } from "../shared/integrations";
 import { runInput, start, type RunInput, type Status } from "../shared/workflow";
+import { resolveWorkflowInputs, workflowInputFields, type InputValues } from "../shared/inputs";
+import { WorkflowInputs } from "./workflow-inputs";
 import { AgentOverrides } from "./run-agents";
 import { Action, Field, Section } from "./controls";
 import { useIntegrationCredentials } from "./integrations";
@@ -30,6 +32,7 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
   const [showHidden, setShowHidden] = useState(false);
   const [showDelivery, setShowDelivery] = useState(false);
   const [input, setInput] = useState({ objective: "", title: "", remote: "origin", jobs: "", wait: "30" });
+  const [parameters, setParameters] = useState<InputValues>({});
   const [overrides, setOverrides] = useState<Record<string, AgentConfig[]>>({});
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
@@ -79,6 +82,10 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
   if (targetKind === "project" && projectId) target = { kind: "project", projectId };
   if (targetKind === "directory" && directory.trim()) target = { kind: "directory", path: directory };
 
+  let inputIssue = "";
+  try { resolveWorkflowInputs(chain, parameters); } catch (problem) { inputIssue = (problem as Error).message; }
+  const hasInputs = workflowInputFields(possible).length > 0;
+
   const launch = async () => {
     if (!workflow || !target || writing.current) return;
     writing.current = true;
@@ -88,7 +95,7 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
       const parsed = runInput.safeParse({
         target, checkoutMode, workflowId: workflow.id, objective: input.objective, title: input.title, remote: input.remote,
         jobs: [...new Set(input.jobs.split("\n").map(job => job.trim()).filter(Boolean))],
-        waitMinutes: Number(input.wait), agentOverrides: runOverrides,
+        waitMinutes: Number(input.wait), agentOverrides: runOverrides, parameters,
       });
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
@@ -140,7 +147,8 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
         ? "No Git integration with credentials is enabled. This workflow can run locally."
         : "Delivery uses the workflow matching the Git remote when that integration has credentials."}</Text>}
       {!automaticDelivery && switchIndex >= 0 && <Text style={styles.muted}>The selected Git remote determines the Switch route.</Text>}
-      {needsTask && <Field label="Task" value={input.objective} edit={objective => setInput({ ...input, objective })} multiline />}
+      <WorkflowInputs workflows={possible} values={parameters} edit={setParameters} />
+      {needsTask && <Field label={hasInputs ? "Task (optional with workflow inputs)" : "Task"} value={input.objective} edit={objective => setInput({ ...input, objective })} multiline />}
       {watchJobs && <>
         <Field label="Job names" hint="Enter one name per line. Leave blank to watch all jobs." value={input.jobs}
           edit={jobs => setInput({ ...input, jobs })} multiline />
@@ -163,11 +171,12 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
       overrides={runOverrides} cwd={cwd}
       change={next => setOverrides(previous => ({ ...previous, [workflow.id]: next }))} />}
     {unsaved && <Text style={styles.muted}>Save your edits before running.</Text>}
+    {inputIssue && <Text style={styles.muted}>{inputIssue}</Text>}
     {error && <Text accessibilityLiveRegion="polite" selectable style={[styles.body, { color: colors.danger }]}>{error}</Text>}
     <View style={styles.row}>
       <Action label={busy ? "Starting…" : "Run workflow"} icon="Play" primary
         disabled={busy || unsaved || integrations.status !== "ready" || !target || !workflow?.enabled ||
-          Boolean(launchIssue) || (needsTask && !input.objective.trim())}
+          Boolean(launchIssue || inputIssue) || (needsTask && !hasInputs && !input.objective.trim())}
         onPress={() => void launch()} />
       <Action label="Cancel" quiet disabled={busy} onPress={cancel} />
     </View>

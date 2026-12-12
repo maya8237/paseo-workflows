@@ -14,7 +14,7 @@ test("fetch context rejects edits, oversized results, and missing IDs before pla
   await git(cwd, signal, "init", "-b", "main");
   await git(cwd, signal, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "Initial");
   const workflow = template("default", "sample", "Sample");
-  workflow.steps.unshift({ stage: "fetch", enabled: true, agentId: "jira-fetcher", before: [], after: [], commands: [] });
+  workflow.steps.unshift({ stage: "fetch", enabled: true, agentId: "fetcher", before: [], after: [], commands: [] });
   let edits = false;
   let message = JSON.stringify({ source: "Jira", id: "SAMPLE-2", description: "Task" });
   const hooks = {

@@ -1,0 +1,23 @@
+import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+import { tokenStatus } from "./integrations";
+import { schedulesRead } from "./schedules";
+
+export const pluginGuide = `Paseo Workflows builds saved coding workflows from ordered steps, shared agents, skills, hooks, and Implement If checks. Read the catalog revision before editing; edits are atomic and revision guarded. Workflow settings include project scope, enabled/hidden flags, required run inputs, verification rounds, Git delivery routing, push approval, and description updates. Inputs use workflowId.inputId keys in start_run.parameters; missing required values stop before agents start. Inputs and fetched references reach every downstream agent and called workflow. Fetch context is read-only and returns JSON {source,id,title?,description,url?}; use MCP tools configured in the selected Codex/Claude provider. This plugin does not configure, enumerate, or replace provider MCP servers or provide service-specific fetch tools. Never invent a remote item when its MCP is unavailable.
+Default plans, implements, checks, reviews, and fixes locally. Call workflow shares the checkout, original objective, run inputs, and fetched context. GitHub/GitLab integrations exist only for deterministic Git delivery: commit/push, PR/MR descriptions, CI monitoring and repair. Automatic routing uses the Git remote and enabled authenticated integration; otherwise it stays local. Push approval is explicit in Run activity; no agent tool approves a push. Untouched Git starter workflows follow integration visibility; customized entries remain user-controlled.
+Schedules support one-time, daily, and weekly local-time runs with time zones and weekdays; each saves its explicit target, objective, checkout mode, and parameters. Open Workflows once after a host/plugin restart to provide the schedule context; missed occurrences are skipped. Runs can be read, stopped, and resumed from saved checkpoints. Execute step trials an If check in a temporary worktree. Catalog history lists and restores workflow versions with revision checks.
+Plugin Settings > Paseo Workflows contains workflow management, Git integrations, agent-management permission, and device appearance. The installed SDK exposes settings to server tools as read-only: edit settings in that UI. GitHub credentials use gh or GH_TOKEN/GITHUB_TOKEN/GITHUB_PERSONAL_ACCESS_TOKEN; GitLab uses glab or GITLAB_TOKEN/OAUTH_TOKEN/GITLAB_ACCESS_TOKEN/GITLAB_PERSONAL_ACCESS_TOKEN, with optional GITLAB_HOST. Credentials stay private; discovery reports only booleans. Device appearance is not readable from daemon tools. Tools listed here are available to new interactive management chats when enabled; workflow-run agents keep provider MCP tools and do not receive management tools.`;
+
+export const configurationRead = defineRpc({
+  name: "configuration.read", input: z.object({}),
+  output: z.object({
+    guide: z.string(),
+    settings: z.array(z.object({ id: z.string(), scope: z.string(), location: z.string(), status: z.string(),
+      revision: z.string().optional(), values: z.record(z.string(), z.unknown()).optional() })),
+    credentials: tokenStatus.output,
+    schedules: schedulesRead.output.shape.schedules,
+    tools: z.array(z.object({ name: z.string(), description: z.string(), scope: z.string(), enabled: z.boolean(),
+      inputSchema: z.record(z.string(), z.unknown()) })),
+  }),
+});
+export type Configuration = z.infer<typeof configurationRead.output>;

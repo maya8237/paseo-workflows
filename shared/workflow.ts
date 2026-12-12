@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { inputValues } from "./inputs";
 import { agentConfig, ifCheck } from "./builder";
 
 const entityId = z.string().min(1).max(512);
@@ -67,6 +68,7 @@ export const runInput = z.object({
   target,
   checkoutMode: checkoutMode.default("worktree"),
   workflowId: z.string().min(1).max(80),
+  parameters: inputValues.optional(),
   objective: z.string().trim().max(16000),
   title: z.string().trim().max(250).default(""),
   remote: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),

@@ -1,17 +1,13 @@
 import { defaultAgents, template, type Agent, type Catalog, type Workflow } from "./builder";
-import type { AtlassianService, Forge, IntegrationCredentials, Integrations } from "./integrations";
+import type { Forge, IntegrationCredentials, Integrations } from "./integrations";
 
-type Integration = Forge | AtlassianService;
+type Integration = Forge;
 type Entry = Agent | Workflow;
 const workflowSeeds = {
   default: template("default", "default", "Default"),
   "github-pr-repair": template("github", "github-pr-repair", "GitHub PR Repair"),
   "gitlab-mr-repair": template("gitlab", "gitlab-mr-repair", "GitLab MR Repair"),
 };
-const agentServices: Record<string, Integration> = {
-  "jira-fetcher": "jira", "confluence-fetcher": "confluence", "github-pr-fetcher": "github", "gitlab-mr-fetcher": "gitlab",
-};
-
 // Canonical keys keep comparisons independent of object construction order.
 function content(value: unknown): string {
   return JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
@@ -23,9 +19,8 @@ function seed(entry: Entry): { entry: Entry; integration?: Integration } | undef
     const original = workflowSeeds[entry.id as keyof typeof workflowSeeds];
     return original ? { entry: original, integration: original.kind === "default" ? undefined : original.kind } : undefined;
   }
-  const integration = agentServices[entry.id];
   const original = defaultAgents.find(agent => agent.id === entry.id);
-  return original ? { entry: original, integration } : undefined;
+  return original ? { entry: original } : undefined;
 }
 
 export function integrationDefault(entry: Entry): Integration | undefined {
@@ -36,7 +31,7 @@ export function integrationDefault(entry: Entry): Integration | undefined {
 export function integrationDefaultVisible(entry: Entry, settings?: Integrations, credentials?: Partial<IntegrationCredentials>) {
   const integration = integrationDefault(entry);
   if (!integration) return true;
-  const enabled = integration === "github" || integration === "gitlab" ? settings?.[integration] : settings?.[integration]?.enabled;
+  const enabled = settings?.[integration];
   return (!settings || Boolean(enabled)) && credentials?.[integration] !== false;
 }
 
@@ -48,13 +43,14 @@ export function markCustomizedDefaults(before: Catalog, after: Catalog): Catalog
       || content(old) !== content(entry));
     return customized ? { ...entry, customized: true } : entry;
   });
-  return { ...after, integrationAgentsSeeded: before.integrationAgentsSeeded || after.integrationAgentsSeeded,
+  return { ...after, genericAgentsSeeded: before.genericAgentsSeeded || after.genericAgentsSeeded,
     workflows: mark(before.workflows, after.workflows), agents: mark(before.agents, after.agents) };
 }
 
-export function seedIntegrationAgents(catalog: Catalog): Catalog {
-  if (catalog.integrationAgentsSeeded) return catalog;
-  const missing = defaultAgents.filter(agent => agentServices[agent.id] && !catalog.agents.some(entry => entry.id === agent.id));
-  return { ...catalog, integrationAgentsSeeded: true,
-    agents: [...catalog.agents, ...missing.slice(0, Math.max(0, 100 - catalog.agents.length)).map(agent => ({ ...agent, skills: [...agent.skills] }))] };
+export function seedGenericAgents(catalog: Catalog): Catalog {
+  if (catalog.genericAgentsSeeded) return catalog;
+  const fetcher = defaultAgents.find(agent => agent.id === "fetcher");
+  const missing = fetcher && !catalog.agents.some(entry => entry.id === fetcher.id) && catalog.agents.length < 100;
+  return { ...catalog, genericAgentsSeeded: true,
+    agents: missing ? [...catalog.agents, { ...fetcher, skills: [...fetcher.skills] }] : catalog.agents };
 }

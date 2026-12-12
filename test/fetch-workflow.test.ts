@@ -11,8 +11,8 @@ import { runInput, type RunFeed, type Status } from "../shared/workflow";
 import { createRunHistory } from "../server/run-history";
 import { git } from "../server/git";
 
-// Exercise the real plugin hook, reference tools, runner, commands, and workflow calls.
-// Only Jira/GitLab HTTP and agent-provider turns are scripted; no live daemon is required.
+// Exercise the real plugin hook, inputs, runner, commands, and workflow calls.
+// Provider MCP calls and model turns are scripted; no live daemon is required.
 const latest = { id: "102", key: "SAMPLE-2", fields: {
   summary: "Update greeting", description: "Make greeting.js return Hello from Jira.", created: "2026-12-12T12:00:00Z",
 } };
@@ -54,43 +54,28 @@ async function sample(t: TestContext, scenario: "success" | "empty" | "invalid" 
   await g("add", ".");
   await g("commit", "-m", "Initial sample");
   const head = await g("rev-parse", "HEAD");
-  const http: URL[] = [];
-  t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
-    http.push(url);
-    assert.equal(options.redirect, "error");
-    if (service === "jira") {
-      assert.equal(url.origin, "https://sample.atlassian.net");
-      assert.equal(new Headers(options.headers).get("Authorization"), `Basic ${Buffer.from("sample@example.invalid:sample-jira-token").toString("base64")}`);
-      if (url.pathname.endsWith("/search/jql")) {
-        assert.equal(url.searchParams.get("jql"), jql);
-        assert.equal(url.searchParams.get("maxResults"), "20");
-        return Response.json({ issues: empty ? [] : [latest, older] });
-      }
-      assert.equal(url.pathname, "/rest/api/3/issue/SAMPLE-2");
-      return Response.json(latest);
-    }
-    assert.equal(url.origin, "https://git.example.com");
-    assert.equal(new Headers(options.headers).get("PRIVATE-TOKEN"), "sample-gitlab-token");
-    const mergeRequest = { iid: 2, title: latest.fields.summary, description: latest.fields.description, web_url: itemUrl };
-    if (url.pathname.endsWith("/merge_requests")) {
-      assert.equal(url.pathname, "/api/v4/projects/group%2Frepo/merge_requests");
-      assert.equal(url.searchParams.get("order_by"), "created_at");
-      assert.equal(url.searchParams.get("sort"), "desc");
-      assert.equal(url.searchParams.get("state"), "opened");
-      assert.equal(url.searchParams.get("per_page"), "20");
-      return Response.json(empty ? [] : [mergeRequest, { ...mergeRequest, iid: 1 }]);
-    }
-    assert.equal(url.pathname, "/api/v4/projects/group%2Frepo/merge_requests/2");
-    return Response.json(mergeRequest);
-  });
-
+  const http: unknown[] = [];
+  // Script the provider MCP boundary, not plugin-owned service adapters.
+  const tool = {
+    input: { parse: (value: unknown) => value as { operation: string } },
+    async execute(request: { operation: string }, _context: unknown) {
+      void _context;
+      http.push(request);
+      const mr = { iid: 2, title: latest.fields.summary, description: latest.fields.description };
+      const data = request.operation === "search"
+        ? service === "jira" ? { issues: empty ? [] : [latest, older] } : empty ? [] : [mr]
+        : service === "jira" ? latest : mr;
+      return { isError: false, text: `Provider MCP data:\n${JSON.stringify(data)}` };
+    },
+  };
   const catalog = workflowLibrary.schema.parse({});
   catalog.agents.forEach(agent => { agent.provider = "codex/sample"; });
-  const fetcher = catalog.agents.find(agent => agent.id === (service === "jira" ? "jira-fetcher" : "gitlab-mr-fetcher"))!;
+  const fetcher = catalog.agents.find(agent => agent.id === "fetcher")!;
   assert.equal(fetcher.mode, "read-only");
   assert.match(fetcher.instructions, /Do not plan, implement, edit files/);
   const parent = template("default", "reference-latest", parentName);
   parent.rounds = 1;
+  parent.inputs = [{ id: "item", name: "Item ID", required: true }];
   parent.steps = [
     { stage: "fetch", enabled: true, agentId: fetcher.id, before: [], after: [], commands: [] },
     { stage: "call", enabled: true, agentId: null, targetWorkflowId: "default", before: [], after: [], commands: [] },
@@ -112,23 +97,21 @@ async function sample(t: TestContext, scenario: "success" | "empty" | "invalid" 
     paseo: { workspaces: { create: async ({ source: workspaceSource }: { source: { path: string } }) => ({
       directory: workspaceSource.path,
       agents: { create: async (options: { title: string; env: Record<string, string>; labels: Record<string, string>; config: { modeId: string; options?: { sandbox_mode: string } } }) => {
-        assert.equal(options.env.JIRA_API_TOKEN, "");
         assert.equal(options.env.GITLAB_TOKEN, "");
         const request = { agentId: `sample-${turns.length}`, workspaceId: "sample", provider: "codex/sample", cwd: workspaceSource.path,
           title: options.title, purpose: "interactive", reason: "create", background: false, labels: options.labels,
           metadata: {}, tools: [], env: options.env, mcpServers: {} } as PluginSessionOpenRequest;
         const injected = await openAgent!({ request }, context);
         if (!options.title.endsWith("Implement")) assert.equal(options.config.options?.sandbox_mode, "read-only");
-        assert.deepEqual(injected?.tools.map(tool => tool.name), [`paseo_workflows_${service}`]);
-        const tool = injected!.tools[0];
-        const toolContext = { signal, agent: { id: request.agentId, workspaceId: "sample", cwd: workspaceSource.path,
-          provider: "codex/sample", title: options.title, parentAgentId: null, background: false, metadata: {} }, paseo: {} } as Parameters<typeof tool.execute>[1];
+        assert.equal(injected, undefined, "Workflow agents use provider tools without plugin adapters.");
+        const toolContext = {};
         return {
           id: request.agentId,
           timeline: { subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }) },
           archive: async () => {},
           run: async (prompt: string) => {
             turns.push(options.title);
+            assert.ok(prompt.includes(itemId), "Inputs reach every agent");
             let message: string;
             if (options.title.startsWith(parentName)) {
               assert.match(prompt, /Do not plan or implement/);
@@ -185,7 +168,7 @@ async function sample(t: TestContext, scenario: "success" | "empty" | "invalid" 
     addHook: (_event: string, handler: typeof openAgent) => { openAgent = handler; },
   } as unknown as PluginServerContext);
   const started = await registered.get("workflow.start")!(runInput.parse({ workflowId: parent.id,
-    target: { kind: "directory", path: repo }, objective: service === "jira" ? `Fetch the latest Jira issue using JQL ${jql}. Implement its returned description.` : "Fetch the latest opened MR from group/repo and implement its returned description.",
+    target: { kind: "directory", path: repo }, parameters: { "reference-latest.item": itemId }, objective: service === "jira" ? `Fetch the latest Jira issue using JQL ${jql}. Implement its returned description.` : "Fetch the latest opened MR from group/repo and implement its returned description.",
     remote: "origin", jobs: [], waitMinutes: 1 }), context) as Status;
   let result: Status | null = null;
   const deadline = Date.now() + 10_000;
@@ -231,7 +214,7 @@ async function sample(t: TestContext, scenario: "success" | "empty" | "invalid" 
   }
 }
 
-test("latest Jira issue runs through the real workflow call and Default checks (scripted HTTP and providers)", async t => sample(t, "success"));
+test("latest Jira issue runs through the real workflow call and Default checks (scripted provider MCP and model turns)", async t => sample(t, "success"));
 test("empty Jira search stops before calling Default", async t => sample(t, "empty"));
 test("invalid fetched JSON stops before calling Default", async t => sample(t, "invalid"));
 test("fetcher checkout edits stop before calling Default", async t => sample(t, "edits"));

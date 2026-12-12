@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import { Platform, Pressable, Text, View, type ViewStyle } from "react-native";
+import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { stepIcons, WorkflowCanvas } from "./canvas";
 import {
   agentStages, commandStages, stageLabel, template, workflowAvailable, workflowNodes,
@@ -216,6 +216,7 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
   activeStep?: string; wide: boolean; hostId: string; workspace?: WorkspaceTarget;
 }) {
   const { colors, styles } = useWorkflowTheme();
+  const { height } = useWindowDimensions();
   const [selected, select] = useState<Stage | null>(null);
   const [adding, setAdding] = useState(false);
   const [projectScope, setProjectScope] = useState(Boolean(workflow.projectId));
@@ -226,7 +227,8 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
     return call?.targetWorkflowId === workflow.id || Object.values(call?.routes ?? {}).includes(workflow.id);
   });
   const integrationVisible = useIntegrationVisibility();
-  const visibleAgents = catalog.agents.filter(agent => !agent.hidden && integrationVisible(agent));
+  const visibleAgents = catalog.agents.filter(agent => !agent.hidden);
+  const selectedAgent = catalog.agents.find(agent => agent.id === step?.agentId);
   const callTarget = catalog.workflows.find(item => item.id === nodes.get("call")?.targetWorkflowId);
   const stickyCanvas = wide && Platform.select({ web: { position: "sticky", top: 12 } as unknown as ViewStyle });
   const updateStep = (next: Step) => edit({
@@ -273,7 +275,16 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
           <Text style={styles.muted}>{nodes.ordered.filter(node => node.enabled).length} / {nodes.ordered.length} steps enabled</Text>
         </View>
       </View>
-      <View style={[styles.stack, wide && { width: 320 }]}>
+      <View style={[{ borderRadius: 14, borderWidth: 1, borderColor: colors.border,
+        backgroundColor: colors.panel, minWidth: 0 }, wide && { width: 340 }, stickyCanvas]}>
+        <View style={{ padding: 10, borderBottomWidth: 1, borderColor: colors.border }}>
+          <SettingsSelect label="Edit settings" value={step?.stage ?? "workflow"}
+            options={[{ value: "workflow", label: "Workflow settings" },
+              ...nodes.ordered.map(node => ({ value: node.stage, label: stageLabel(node.stage, workflow.kind) }))]}
+            onValueChange={value => select(value === "workflow" ? null : value as Stage)} />
+        </View>
+        <ScrollView nestedScrollEnabled style={{ maxHeight: Math.max(240, height - 300) }}
+          keyboardShouldPersistTaps="handled">
         {step ? (
           <View style={styles.section}>
             <View style={{ gap: 6 }}>
@@ -328,6 +339,20 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
                 : [...visibleAgents, ...catalog.agents.filter(agent => agent.id === step.agentId)]} selected={step.agentId ? [step.agentId] : []}
                 empty="Add an agent in Library." change={agentId => updateStep({ ...step, agentId })} />
               {step.agentId && !step.enabled && <Action label="Detach agent" onPress={() => updateStep({ ...step, agentId: null })} />}
+              {selectedAgent && <View style={{ gap: 6, padding: 10, borderRadius: 8,
+                borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background }}>
+                <Text style={styles.caption}>AGENT INSTRUCTIONS · {selectedAgent.name}</Text>
+                <Text selectable style={styles.body}>{selectedAgent.instructions || "No extra agent instructions configured."}</Text>
+                <Text style={styles.muted}>Edit these shared instructions under Library → Agents → {selectedAgent.name}.</Text>
+                {selectedAgent.skills.map(id => {
+                  const skill = catalog.skills.find(item => item.id === id);
+                  return skill ? <View key={id} style={{ gap: 4 }}>
+                    <Text style={styles.caption}>SKILL · {skill.name}</Text>
+                    <Text selectable style={styles.body}>{skill.instructions}</Text>
+                  </View> : null;
+                })}
+                {step.stage === "fetch" && <Text style={styles.muted}>The issue key, project, or search query comes from the run’s inputs or task. This agent only fetches context; planning happens in Plan or the called Default workflow.</Text>}
+              </View>}
             </>}
             {step.stage === "implement" && <IfChecks checks={step.ifChecks ?? []} workflow={workflow}
               hooks={catalog.hooks} workspace={workspace} hostId={hostId} edit={ifChecks => updateStep({ ...step, ifChecks })} />}
@@ -365,6 +390,27 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
             {workflow.kind !== "default" && <WorkflowIntegrationWarning kinds={[workflow.kind]} />}
             <Field label="Name" value={workflow.name} edit={name => edit({ ...workflow, name })} />
             <View style={styles.stack}>
+              <Text style={styles.heading}>Run inputs</Text>
+              <Text style={styles.muted}>Ask for values when this workflow starts, such as a Jira issue key or MR number. Every agent receives their labels and values.</Text>
+              {(workflow.inputs ?? []).map(field => {
+                const update = (patch: Partial<typeof field>) => edit({ ...workflow,
+                  inputs: workflow.inputs!.map(item => item.id === field.id ? { ...item, ...patch } : item) });
+                return <View key={field.id} style={{ gap: 10, padding: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 8 }}>
+                  <Field label="Input label" value={field.name} edit={name => update({ name })} placeholder="Jira issue key" />
+                  <Field label="Input instructions" value={field.description ?? ""} edit={description => update({ description })}
+                    placeholder="Issue to fetch, for example PROJ-123" />
+                  <Toggle label="Required" value={field.required} edit={required => update({ required })} />
+                  <Field label="Default value (optional)" value={field.defaultValue ?? ""} edit={defaultValue => update({ defaultValue })} />
+                  <Action label="Remove input" quiet danger icon="Trash2" onPress={() => edit({ ...workflow,
+                    inputs: workflow.inputs!.filter(item => item.id !== field.id) })} />
+                </View>;
+              })}
+              <Action label="Add input" icon="Plus" disabled={(workflow.inputs?.length ?? 0) >= 20}
+                onPress={() => edit({ ...workflow, inputs: [...(workflow.inputs ?? []), {
+                  id: makeId(workflow.inputs ?? [], "input"), name: "New input", required: true,
+                }] })} />
+            </View>
+            <View style={styles.stack}>
               <Text style={styles.body}>Available in</Text>
               <View style={styles.row}>
                 <Action label="Global" icon="Globe" active={!projectScope}
@@ -384,10 +430,10 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
               </>}
             </View>
             <Toggle label="Workflow enabled" value={workflow.enabled} edit={enabled => edit({ ...workflow, enabled })} />
-            {workflow.kind === "default" && <Toggle label="Route to enabled Git provider"
+            {workflow.kind === "default" && <Toggle label="Automatically use GitHub or GitLab delivery"
               value={workflow.autoRoute ?? false}
               edit={autoRoute => edit({ ...workflow, autoRoute })} />}
-            {workflow.kind === "default" && <Text style={styles.muted}>Uses the selected remote’s matching provider workflow only when that integration is enabled and signed in. Without one, Default stays local.</Text>}
+            {workflow.kind === "default" && <Text style={styles.muted}>After local work, use the selected Git remote’s GitHub PR or GitLab MR workflow when Push is enabled and that integration is enabled and signed in. Otherwise, skip remote delivery and stay local. This does not choose an AI provider or MCP server.</Text>}
             <Toggle label="Hide from workflow picker" value={workflow.hidden ?? false}
               edit={hidden => edit({ ...workflow, hidden })} />
             <Text style={styles.muted}>Other workflows can still call this workflow.</Text>
@@ -408,6 +454,7 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
             </View>}
           </Section>
         )}
+        </ScrollView>
       </View>
     </View>
   );
@@ -432,8 +479,7 @@ export function Library({ catalog, edit, cwd, wide }: {
   const selectedAgent = kind === "agents" ? agents.find(agent => agent.id === id) : undefined;
   const selectedSkill = kind === "skills" ? skills.find(skill => skill.id === id) : undefined;
   const selectedHook = kind === "hooks" ? hooks.find(hook => hook.id === id) : undefined;
-  const integrationVisible = useIntegrationVisibility();
-  const visibleAgents = agents.filter(agent => !agent.hidden && integrationVisible(agent));
+  const visibleAgents = agents.filter(agent => !agent.hidden);
   const items = kind === "agents" ? visibleAgents : catalog[kind];
   const entry = selectedAgent ?? selectedSkill ?? selectedHook;
   const category = categories[kind];

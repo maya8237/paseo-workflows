@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { workflow, workflowLibrary, type Catalog } from "../shared/builder";
 import type { CatalogSnapshot } from "../shared/catalog";
-import { markCustomizedDefaults, seedIntegrationAgents } from "../shared/integration-defaults";
+import { markCustomizedDefaults, seedGenericAgents } from "../shared/integration-defaults";
 
 const completeCatalog = workflowLibrary.schema.required({ workflows: true, agents: true, skills: true, hooks: true });
 const snapshotSchema = z.object({ revision: z.string().min(1), values: completeCatalog });
@@ -28,13 +28,13 @@ export function createCatalogStore(
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         const legacy = snapshotSchema.safeParse(await loadLegacy());
         if (!legacy.success) throw new Error("The previous workflow library is invalid. Restore it before editing.");
-        return { ...legacy.data, values: seedIntegrationAgents(legacy.data.values), history: [] };
+        return { ...legacy.data, values: seedGenericAgents(legacy.data.values), history: [] };
       }
       throw new Error("Could not read the saved workflow library.");
     }
     try {
       const document = documentSchema.parse(JSON.parse(contents));
-      return { ...document, values: seedIntegrationAgents(document.values) };
+      return { ...document, values: seedGenericAgents(document.values) };
     } catch {
       throw new Error("The saved workflow library is invalid. Restore catalog.json before editing.");
     }

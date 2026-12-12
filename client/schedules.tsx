@@ -3,6 +3,8 @@ import { Text, View } from "react-native";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { schedulesRead, schedulesSave, schedulesDelete, schedulesSetEnabled, type Schedule, type ScheduleDraft } from "../shared/schedules";
 import type { Catalog } from "../shared/builder";
+import { WorkflowInputs } from "./workflow-inputs";
+import { workflowChain } from "../shared/builder";
 import { Action, Field, Section } from "./controls";
 import { ProjectChoices } from "./projects";
 import { useWorkflowTheme } from "./theme";
@@ -69,7 +71,7 @@ export function Schedules({ catalog, hostId, viewRun }: { catalog: Catalog; host
   }, [pendingOnce, read]);
   const begin = (schedule?: Schedule) => setEditing(schedule ? {
     id: schedule.id, name: schedule.name, workflowId: schedule.workflowId, target: schedule.target,
-    objective: schedule.objective, checkoutMode: schedule.checkoutMode,
+    objective: schedule.objective, parameters: schedule.parameters, checkoutMode: schedule.checkoutMode,
     cadence: schedule.cadence,
   } : { name: "", workflowId: "", target: { kind: "project", projectId: "" }, objective: "",
     checkoutMode: "worktree", cadence: { kind: "daily", localTime: "09:00", timeZone: localZone() } });
@@ -144,6 +146,10 @@ export function Schedules({ catalog, hostId, viewRun }: { catalog: Catalog; host
           <Action label="Current checkout" icon="FolderOpen" active={editing.checkoutMode === "current"} onPress={() => update({ checkoutMode: "current" })} />
         </View>
         <Text style={styles.muted}>{editing.checkoutMode === "worktree" ? "Starts from the checkout’s current commit in a separate worktree." : "Runs in the selected folder and uses its current branch."}</Text>
+        <WorkflowInputs workflows={(() => {
+          const selected = catalog.workflows.find(item => item.id === editing.workflowId);
+          return selected ? [undefined, "github", "gitlab"].flatMap(route => workflowChain(catalog, selected, route as "github" | "gitlab" | undefined).workflows) : [];
+        })()} values={editing.parameters ?? {}} edit={parameters => update({ parameters })} />
         <Field label="Task" hint="Describe what the workflow should do each time." value={editing.objective} edit={objective => update({ objective })} multiline />
       </Section>
       <Section title="When to run">

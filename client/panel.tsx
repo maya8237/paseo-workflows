@@ -7,6 +7,7 @@ import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catal
 import { FlowEditor, Library, makeWorkflow } from "./builder";
 import { Action, Section } from "./controls";
 import { Runs } from "./runs";
+import { Tools } from "./tools";
 import { Schedules } from "./schedules";
 import { RunSetup, type WorkspaceTarget } from "./run-setup";
 import { useSelectedProject } from "./projects";
@@ -16,8 +17,8 @@ import { integrationSettings } from "../shared/integrations";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { useIntegrationCredentials } from "./integrations";
 
-type Tab = "Runs" | "Schedules" | "Editor" | "Library";
-const tabs = { Runs: "List", Schedules: "CalendarClock", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
+type Tab = "Runs" | "Schedules" | "Editor" | "Library" | "Tools";
+const tabs = { Runs: "List", Schedules: "CalendarClock", Editor: "Workflow", Library: "Library", Tools: "Wrench" } satisfies Record<Tab, string>;
 const templateNames: Record<Workflow["kind"], string> = {
   default: "New default workflow", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
 };
@@ -163,6 +164,7 @@ function Workbench({ workspace, hostId, openAgent }: {
           <Text style={styles.body}>{hiddenCount ? "Choose Show hidden to reveal them." : "Create a workflow to get started."}</Text>
         </Section>}
       </>}
+      {tab === "Tools" && <Tools />}
       {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} wide={width >= 800} />}
       {tab === "Schedules" && library && <Schedules catalog={library} hostId={hostId}
         viewRun={id => { setRunId(id); setTab("Runs"); }} />}
