@@ -4,6 +4,7 @@ import { agent, commandStages, hook, ifCheck, skill, stages, step, template, wor
 import type { CatalogSnapshot } from "../shared/catalog";
 import { executeStep, read, runInput, stop, type RunInput, type Status } from "../shared/workflow";
 import type { createWorkflowRuns } from "./runs";
+import { scheduleDraft, type Schedule, type ScheduleDraft } from "../shared/schedules";
 
 const id = workflow.shape.id;
 const op = z.discriminatedUnion("op", [
@@ -42,6 +43,13 @@ type ToolDeps = {
   startRun(input: RunInput, context: PluginHandlerContext): Promise<Status>;
   resumeRun(runId: string, context: PluginHandlerContext): Promise<Status>;
   enabled(): Promise<boolean>;
+  schedules: {
+    list(): Promise<Schedule[]>;
+    save(draft: ScheduleDraft): Promise<{ schedules: Schedule[]; saved: Schedule }>;
+    delete(id: string): Promise<Schedule[]>;
+    setEnabled(id: string, enabled: boolean): Promise<Schedule[]>;
+    setContext(context: PluginHandlerContext): void;
+  };
 };
 
 function upsert<Item, Key>(items: Item[], value: Item, keyOf: (item: Item) => Key) {
@@ -174,6 +182,19 @@ export function workflowTools(deps: ToolDeps) {
       stop.input, async ({ runId }, { paseo }) => {
         const resumed = await deps.resumeRun(runId, { paseo });
         return { text: `Resumed workflow run ${resumed.id}.`, structuredContent: resumed };
+      }),
+    tool("manage_schedules", "Read, create, edit, enable, pause, or delete one-time and recurring workflow schedules. Each scheduled run uses its saved workflow, explicit target, and task.",
+      z.discriminatedUnion("op", [
+        z.object({ op: z.literal("list") }),
+        z.object({ op: z.literal("save"), schedule: scheduleDraft }),
+        z.object({ op: z.literal("delete"), scheduleId: z.string() }),
+        z.object({ op: z.literal("set_enabled"), scheduleId: z.string(), enabled: z.boolean() }),
+      ]), async (input, { paseo }) => {
+        deps.schedules.setContext({ paseo });
+        if (input.op === "list") return { structuredContent: { schedules: await deps.schedules.list() } };
+        if (input.op === "save") return { text: "Saved workflow schedule.", structuredContent: await deps.schedules.save(input.schedule) };
+        if (input.op === "delete") return { text: "Deleted workflow schedule.", structuredContent: { schedules: await deps.schedules.delete(input.scheduleId) } };
+        return { text: `${input.enabled ? "Enabled" : "Paused"} workflow schedule.`, structuredContent: { schedules: await deps.schedules.setEnabled(input.scheduleId, input.enabled) } };
       }),
     tool("execute_step", "Execute an Implement If check and its selected hooks in a temporary Git checkout. Returns pass/fail and output. The target defaults to the current workspace.",
       stepInput, async ({ target, ...input }, { agent, paseo, signal }) => {

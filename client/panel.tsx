@@ -7,13 +7,14 @@ import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catal
 import { FlowEditor, Library, makeWorkflow } from "./builder";
 import { Action, Section } from "./controls";
 import { Runs } from "./runs";
+import { Schedules } from "./schedules";
 import { RunSetup, type WorkspaceTarget } from "./run-setup";
 import { useSelectedProject } from "./projects";
 import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
 
-type Tab = "Runs" | "Editor" | "Library";
-const tabs = { Runs: "List", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
+type Tab = "Runs" | "Schedules" | "Editor" | "Library";
+const tabs = { Runs: "List", Schedules: "CalendarClock", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
 const templateNames: Record<Workflow["kind"], string> = {
   default: "New default workflow", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
 };
@@ -156,6 +157,8 @@ function Workbench({ workspace, hostId, openAgent }: {
         </Section>}
       </>}
       {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} wide={width >= 800} />}
+      {tab === "Schedules" && library && <Schedules catalog={library} hostId={hostId}
+        viewRun={id => { setRunId(id); setTab("Runs"); }} />}
       {tab === "Runs" && (newRun ? library && <RunSetup catalog={library} hostId={hostId} workspace={workspace}
         initialWorkflow={initialWorkflow} unsaved={Boolean(draft)}
         launched={run => { setRunId(run.id); setNewRun(false); }} cancel={() => setNewRun(false)} />

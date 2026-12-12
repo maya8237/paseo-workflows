@@ -8,6 +8,8 @@ import { workflowTools } from "./server/agent-tools";
 import { forgeHasCredentials } from "./server/forge";
 import { createWorkflowRuns } from "./server/runs";
 import { atlassianHasCredentials, atlassianTools } from "./server/atlassian";
+import { createSchedules } from "./server/schedules";
+import { schedulesRead, schedulesSave, schedulesDelete, schedulesSetEnabled } from "./shared/schedules";
 
 export default function contribute(server: PluginServerContext) {
   const legacy = server.registerSettings(workflowLibrary);
@@ -19,6 +21,13 @@ export default function contribute(server: PluginServerContext) {
   const integrations = server.registerSettings(integrationSettings);
   const agentTools = server.registerSettings(agentToolsSettings);
   const runs = createWorkflowRuns();
+  const schedules = createSchedules(async (schedule, context) => {
+    const result = await startRun({
+      target: schedule.target, checkoutMode: schedule.checkoutMode, workflowId: schedule.workflowId,
+      objective: schedule.objective, title: "", remote: "origin", jobs: [], waitMinutes: 30,
+    }, context);
+    return { id: result.id };
+  }, id => runs.read(id));
 
   const startRun = async (input: RunInput, context: PluginHandlerContext) => {
     const [saved, configured] = await Promise.all([catalog.read(), integrations.read()]);
@@ -34,13 +43,17 @@ export default function contribute(server: PluginServerContext) {
     const saved = await agentTools.read();
     return saved.status === "ready" && saved.values.enabled;
   };
-  const tools = workflowTools({ catalog, runs, startRun, resumeRun, enabled });
+  const tools = workflowTools({ catalog, runs, startRun, resumeRun, enabled, schedules: {
+    list: schedules.list, save: schedules.save, delete: schedules.delete, setEnabled: schedules.setEnabled,
+    setContext: schedules.setContext,
+  } });
   const referenceTools = atlassianTools(async () => {
     const saved = await integrations.read();
     if (saved.status !== "ready") throw new Error("Integration settings are unavailable.");
     return saved.values;
   });
-  server.addHook("agent.open.before", async ({ request }) => {
+  server.addHook("agent.open.before", async ({ request }, context) => {
+    schedules.setContext(context);
     if (request.labels[workflowRunAgentLabel]) {
       const saved = await integrations.read();
       if (saved.status !== "ready") return;
@@ -57,7 +70,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(catalogVersions, async ({ workflowId }) => ({ versions: await catalog.versions(workflowId) }));
   server.handle(restoreCatalogVersion, ({ revision, version, workflowId }) =>
     catalog.restore(revision, version, workflowId));
-  server.handle(watchCatalog, async (_, { push, signal }) => {
+  server.handle(watchCatalog, async (_, context) => {
+    const { push, signal } = context;
+    schedules.setContext(context);
     let updated = false;
     const unsubscribe = catalog.subscribe(snapshot => {
       updated = true;
@@ -86,5 +101,10 @@ export default function contribute(server: PluginServerContext) {
     return { github, gitlab, jira: atlassianHasCredentials("jira"), confluence: atlassianHasCredentials("confluence") };
   });
   server.handle(start, startRun);
-  return runs.dispose;
+  server.handle(schedulesRead, async (_, context) => { schedules.setContext(context); return { schedules: await schedules.list() }; });
+  server.handle(schedulesSave, async ({ schedule }, context) => { schedules.setContext(context); return schedules.save(schedule); });
+  server.handle(schedulesDelete, async ({ scheduleId }, context) => { schedules.setContext(context); return { schedules: await schedules.delete(scheduleId) }; });
+  server.handle(schedulesSetEnabled, async ({ scheduleId, enabled: on }, context) => { schedules.setContext(context); return { schedules: await schedules.setEnabled(scheduleId, on) }; });
+  void schedules.ready.catch(error => console.error("Could not load Paseo Workflows schedules.", error instanceof Error ? error.message : "Unknown error"));
+  return async () => { await schedules.dispose(); await Promise.all([runs.dispose(), schedules.ready.catch(() => {})]); };
 }
