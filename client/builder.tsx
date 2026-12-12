@@ -1,14 +1,14 @@
 import { useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
-import { Icon, SettingsSelect } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { stepIcons, WorkflowCanvas } from "./canvas";
 import {
   agentStages, commandStages, stageLabel, template, workflowAvailable, workflowNodes,
-  type Agent, type Catalog, type Command, type Hook, type IfCheck, type Skill, type Stage, type Step, type Workflow,
+  type WorkflowTemplate, type Agent, type Catalog, type Command, type Hook, type IfCheck, type Skill, type Stage, type Step, type Workflow,
 } from "../shared/builder";
 import { executeStep, type RunInput } from "../shared/workflow";
-import { Action, Checklist, Choices, Field, Section, Toggle } from "./controls";
+import { Action, Checklist, Choices, Field, Section, Toggle, CompactSelect } from "./controls";
 import { useWorkflowTheme } from "./theme";
 import { AgentFields } from "./agent-fields";
 import { ProjectChoices } from "./projects";
@@ -30,7 +30,7 @@ export function makeId(items: { id: string }[], prefix: string) {
   return `${prefix}-${suffix}`;
 }
 
-export function makeWorkflow(catalog: Catalog, kind: Workflow["kind"], name: string, source?: Workflow): Workflow {
+export function makeWorkflow(catalog: Catalog, kind: WorkflowTemplate, name: string, source?: Workflow): Workflow {
   const id = makeId(catalog.workflows, "workflow");
   const workflow = source ? { ...source, id, name, hidden: false } : template(kind, id, name);
   const steps = workflow.steps.map(node => node.agentId && !catalog.agents.some(agent => agent.id === node.agentId)
@@ -278,7 +278,7 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
       <View style={[{ borderRadius: 14, borderWidth: 1, borderColor: colors.border,
         backgroundColor: colors.panel, minWidth: 0 }, wide && { width: 340 }, stickyCanvas]}>
         <View style={{ padding: 10, borderBottomWidth: 1, borderColor: colors.border }}>
-          <SettingsSelect label="Edit settings" value={step?.stage ?? "workflow"}
+          <CompactSelect label="Edit settings" value={step?.stage ?? "workflow"}
             options={[{ value: "workflow", label: "Workflow settings" },
               ...nodes.ordered.map(node => ({ value: node.stage, label: stageLabel(node.stage, workflow.kind) }))]}
             onValueChange={value => select(value === "workflow" ? null : value as Stage)} />

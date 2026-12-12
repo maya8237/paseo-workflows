@@ -123,7 +123,16 @@ const role: Partial<Record<Stage, string>> = {
   plan: "planner", implement: "implementer", review: "reviewer", fix: "fixer",
 };
 
-export function template(kind: Workflow["kind"], newId: string, name: string): Workflow {
+export type WorkflowTemplate = Workflow["kind"] | "empty";
+export const templateDescriptions: Record<WorkflowTemplate, string> = {
+  empty: "No steps. Add only the steps you need.",
+  default: "Plan, implement, check, review, and fix a coding task. Includes a local commit; remote delivery starts off.",
+  github: "Branch, commit, review, push, open a GitHub PR, watch CI, and fix failed jobs.",
+  gitlab: "Branch, commit, review, push, open a GitLab MR, watch CI, and fix failed jobs.",
+};
+
+export function template(kind: WorkflowTemplate, newId: string, name: string): Workflow {
+  if (kind === "empty") return { ...template("default", newId, name), autoRoute: false, steps: [] };
   const shippedDefault = kind === "default" && newId === "default";
   const result: Workflow = {
     id: newId, name, kind, enabled: true, rounds: 5,

@@ -161,6 +161,7 @@ export function workflowTools(deps: ToolDeps) {
         structuredContent: {
           ...await deps.catalog.read(),
           templates: [
+            template("empty", "my-workflow", "Empty"),
             template("default", "my-workflow", "Default"),
             template("github", "my-workflow", "GitHub PR workflow"),
             template("gitlab", "my-workflow", "GitLab MR workflow"),

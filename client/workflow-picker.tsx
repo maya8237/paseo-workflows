@@ -21,7 +21,7 @@ export function WorkflowPicker({ workflows, selected, choose, empty, disabled }:
   if (!workflows.length) return <Text style={styles.muted}>{empty}</Text>;
 
   const filtered = workflows.filter(item => workflowLabel(item).toLowerCase().includes(query.trim().toLowerCase()));
-  return <View style={{ gap: 6, minWidth: 0 }}>
+  return <View style={{ gap: 6, minWidth: 0, alignSelf: "flex-start", maxWidth: "100%" }}>
     <Action label={selected ? `Workflow: ${workflowLabel(selected)}` : "Choose a workflow"}
       icon={open ? "ChevronUp" : "ChevronDown"} active={open} disabled={disabled}
       onPress={() => { setOpen(value => !value); search(""); }} />

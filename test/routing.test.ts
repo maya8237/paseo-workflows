@@ -74,3 +74,13 @@ test("a called Default chooses its local fallback despite the parent provider ro
   assert.ok(selected?.events.some(event => event.title === "Started Local finish"));
   assert.ok(!selected?.events.some(event => event.title === "Started GitHub PR Repair"));
 });
+
+test("Empty template has no steps or automatic provider routing", () => {
+  const empty = template("empty", "empty-workflow", "Empty");
+  assert.equal(empty.kind, "default");
+  assert.deepEqual(empty.steps, []);
+  assert.equal(empty.autoRoute, false);
+  const catalog = workflowLibrary.schema.parse({ workflows: [empty] });
+  assert.ok(workflowNodes(catalog.workflows[0]).available.includes("fetch"));
+  assert.ok(workflowNodes(catalog.workflows[0]).available.includes("plan"));
+});

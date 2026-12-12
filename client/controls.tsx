@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsSelect, type SettingsSelectProps } from "@getpaseo/plugin/client/ui";
 import { Platform, Pressable, Switch, Text, TextInput, View } from "react-native";
 
 import { useWorkflowTheme } from "./theme";
@@ -117,4 +117,11 @@ export function Checklist({ items, selected, change, empty }: {
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   const { styles } = useWorkflowTheme();
   return <View style={styles.section}><Text style={styles.heading}>{title}</Text>{children}</View>;
+}
+
+
+export function CompactSelect<Value extends string>(props: SettingsSelectProps<Value>) {
+  return <View style={{ alignSelf: "flex-start", width: 320, maxWidth: "100%" }}>
+    <SettingsSelect {...props} />
+  </View>;
 }

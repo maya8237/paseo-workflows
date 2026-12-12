@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useRpc, useSettings, useSubscription, useWorkspace, type PluginHostNavigationActions, type PluginHostProps } from "@getpaseo/plugin/client";
-import { catalogIssue, type Catalog, type Workflow } from "../shared/builder";
+import { catalogIssue, type WorkflowTemplate, type Catalog, type Workflow } from "../shared/builder";
 import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, Library, makeWorkflow } from "./builder";
 import { Action, Section } from "./controls";
@@ -18,8 +18,8 @@ import { useIntegrationCredentials } from "./integrations";
 
 type Tab = "Runs" | "Schedules" | "Editor" | "Library";
 const tabs = { Runs: "List", Schedules: "CalendarClock", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
-const templateNames: Record<Workflow["kind"], string> = {
-  default: "New default workflow", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
+const templateNames: Record<WorkflowTemplate, string> = {
+  empty: "New empty workflow", default: "New default workflow", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
 };
 
 export function WorkflowPanel({ workspaceId, navigation, host }: {
@@ -69,7 +69,7 @@ function Workbench({ workspace, hostId, openAgent }: {
       setDraft(previous => ({ catalog, revision: previous?.revision ?? snapshot.revision }));
     }
   };
-  const add = (kind: Workflow["kind"], source?: Workflow) => {
+  const add = (kind: WorkflowTemplate, source?: Workflow) => {
     if (!library) return;
     const workflow = makeWorkflow(library, kind, source ? `${source.name.slice(0, 85)} copy` : templateNames[kind], source);
     edit({ ...library, workflows: [...library.workflows, workflow] });
@@ -141,7 +141,7 @@ function Workbench({ workspace, hostId, openAgent }: {
       </Section>}
       {tab === "Editor" && library && <>
         <View style={[styles.row, { alignItems: "flex-start" }]}>
-          {picker.length > 0 && <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0 }}>
+          {picker.length > 0 && <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
             <WorkflowPicker workflows={picker} selected={selectedWorkflow} choose={select} empty="No visible workflows." />
           </View>}
           {hiddenCount > 0 && <Action label={showHidden ? "Show visible only" : `Show hidden (${hiddenCount})`}
@@ -152,6 +152,8 @@ function Workbench({ workspace, hostId, openAgent }: {
           <Action label="New workflow" icon="Plus" active={adding} onPress={() => setAdding(value => !value)} />
         </View>
         {adding && <View style={[styles.row, { alignSelf: "flex-end" }]}>
+          <Text style={styles.muted}>Templates are starting points. Empty has no steps; Default builds code; GitHub/GitLab deliver changes and repair CI.</Text>
+          <Action label="Add Empty workflow" icon="Plus" onPress={() => add("empty")} />
           <Action label="Add Default workflow" icon="Workflow" onPress={() => add("default")} />
           <Action label="Add GitHub workflow" icon="GitPullRequest" onPress={() => add("github")} />
           <Action label="Add GitLab workflow" icon="GitPullRequest" onPress={() => add("gitlab")} />

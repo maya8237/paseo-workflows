@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, SettingsSection } from "@getpaseo/plugin/client/ui";
-import { catalogIssue, workflowNodes, type Workflow } from "../shared/builder";
+import { catalogIssue, templateDescriptions, workflowNodes, type WorkflowTemplate, type Workflow } from "../shared/builder";
 import { catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, makeWorkflow } from "./builder";
 import { Action, Field } from "./controls";
@@ -12,8 +12,8 @@ import { integrationSettings } from "../shared/integrations";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { useIntegrationCredentials } from "./integrations";
 
-const workflowTypes = { default: "Default", github: "GitHub PR Repair", gitlab: "GitLab MR Repair" } as const;
-type WorkflowForm = { action: "add"; kind: Workflow["kind"]; name: string }
+const workflowTypes = { empty: "Empty", default: "Default", github: "GitHub PR Repair", gitlab: "GitLab MR Repair" } as const;
+type WorkflowForm = { action: "add"; kind: WorkflowTemplate; name: string }
   | { action: "edit"; revision: string; workflow: Workflow; dirty: boolean };
 
 function SelectionBox({ label, checked, disabled, change }: {
@@ -190,9 +190,10 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
         </View> : form?.action === "add" ? <View style={[styles.stack, padded]}>
           <Text style={styles.heading}>New workflow</Text>
           <View style={styles.row}>
-            {(Object.keys(workflowTypes) as Workflow["kind"][]).map(kind => <Action key={kind} label={workflowTypes[kind]}
+            {(Object.keys(workflowTypes) as WorkflowTemplate[]).map(kind => <Action key={kind} label={workflowTypes[kind]}
               active={kind === form.kind} disabled={saving} onPress={() => setForm({ ...form, kind })} />)}
           </View>
+          <Text style={styles.muted}>{templateDescriptions[form.kind]}</Text>
           <Field label="Workflow name" value={form.name} edit={name => setForm({ ...form, name })} />
           <View style={styles.row}>
             <Action label="Create workflow" primary disabled={saving} onPress={saveForm} />
