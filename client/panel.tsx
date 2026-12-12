@@ -121,7 +121,7 @@ function Workbench({ workspace, hostId, openAgent }: {
             <Action label={savingDraft ? "Saving…" : "Save changes"} icon="Save" primary
               disabled={savingDraft} onPress={() => void save()} />
           </>}
-          {!draft && !(tab === "Runs" && newRun) && <Action label="New run" icon="Plus" primary onPress={setup} />}
+          {!draft && tab !== "Editor" && !(tab === "Runs" && newRun) && <Action label="New run" icon="Plus" primary onPress={setup} />}
         </View>
       </View>
       <View accessibilityRole="tablist" accessibilityLabel="Workflows tabs"
@@ -146,6 +146,9 @@ function Workbench({ workspace, hostId, openAgent }: {
           </View>}
           {hiddenCount > 0 && <Action label={showHidden ? "Show visible only" : `Show hidden (${hiddenCount})`}
             icon={showHidden ? "EyeOff" : "Eye"} quiet onPress={() => setShowHidden(value => !value)} />}
+          <Action label="Run workflow" icon="Play" primary
+            accessibilityLabel={selectedWorkflow ? `Run ${selectedWorkflow.name}` : "Run selected workflow"}
+            disabled={!selectedWorkflow?.enabled || Boolean(draft) || Boolean(connectionError)} onPress={setup} />
           <Action label="New workflow" icon="Plus" active={adding} onPress={() => setAdding(value => !value)} />
         </View>
         {adding && <View style={[styles.row, { alignSelf: "flex-end" }]}>
