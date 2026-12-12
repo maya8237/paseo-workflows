@@ -58,7 +58,7 @@ export function useIntegrationCredentials() {
   return { credentials, checking, unavailable, refresh };
 }
 
-export function WorkflowIntegrationWarning({ kinds }: { kinds: readonly ("default" | Forge)[] }) {
+export function WorkflowIntegrationWarning({ kinds }: { kinds: readonly ("default" | "git" | Forge)[] }) {
   const settings = useSettings(integrationSettings);
   const { credentials } = useIntegrationCredentials();
   const { styles, colors } = useWorkflowTheme();

@@ -20,7 +20,7 @@ import { useIntegrationCredentials } from "./integrations";
 type Tab = "Runs" | "Editor" | "Library";
 const tabs = { Runs: "List", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
 const templateNames: Record<WorkflowTemplate, string> = {
-  empty: "New empty workflow", default: "New default workflow", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
+  empty: "New empty workflow", default: "New default workflow", git: "Git Repair", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
 };
 
 export function WorkflowPanel({ workspaceId, navigation, host }: {
@@ -156,11 +156,10 @@ function Workbench({ workspace, hostId, openAgent }: {
           <Action label="New workflow" icon="Plus" active={adding} onPress={() => setAdding(value => !value)} />
         </View>
         {adding && <View style={[styles.row, { alignSelf: "flex-end" }]}>
-          <Text style={styles.muted}>Templates are starting points. Empty has no steps; Default builds code; GitHub/GitLab deliver changes and repair CI.</Text>
+          <Text style={styles.muted}>Templates are starting points. Empty has no steps; Default builds code; Git Repair delivers changes and repairs CI using your Git remote.</Text>
           <Action label="Add Empty workflow" icon="Plus" onPress={() => add("empty")} />
           <Action label="Add Default workflow" icon="Workflow" onPress={() => add("default")} />
-          <Action label="Add GitHub workflow" icon="GitPullRequest" onPress={() => add("github")} />
-          <Action label="Add GitLab workflow" icon="GitPullRequest" onPress={() => add("gitlab")} />
+          <Action label="Add Git Repair workflow" icon="GitPullRequest" onPress={() => add("git")} />
         </View>}
         {selectedWorkflow ? <>
           <Text style={styles.muted}>{selectedWorkflow.projectId ? projectName ?? "Paseo project" : "Global workflow"}</Text>

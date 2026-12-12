@@ -148,7 +148,7 @@ export function createWorkflowRuns(history = createRunHistory()) {
     const automatic = workflow.kind === "default" && workflow.autoRoute;
     const possibleWorkflows = automatic
       ? [...workflowChain(catalog, workflow, "github").workflows, ...workflowChain(catalog, workflow, "gitlab").workflows,
-        ...catalog.workflows.filter(item => item.kind === "github" || item.kind === "gitlab")]
+        ...catalog.workflows.filter(item => item.kind === "git" || item.kind === "github" || item.kind === "gitlab")]
       : [undefined, "github", "gitlab"].flatMap(route =>
         workflowChain(catalog, workflow!, route as Forge | undefined).workflows);
     const hasSwitch = possibleWorkflows.some(item => workflowNodes(item).ordered.some(step => step.stage === "call" && step.routes));
@@ -163,9 +163,9 @@ export function createWorkflowRuns(history = createRunHistory()) {
         const nodes = workflowNodes(workflow);
         const switchStep = nodes.get("call");
         const targetId = callTargetId(switchStep, provider);
-        const target = catalog.workflows.find(item => item.id === targetId && item.kind === provider) ??
-          (automatic ? catalog.workflows.find(item => item.kind === provider && item.enabled && workflowAvailable(item, projectId)) : undefined);
-        if (!automatic || (nodes.enabled("push") && target?.enabled && target.kind === provider &&
+        const target = catalog.workflows.find(item => item.id === targetId && (item.kind === provider || item.kind === "git")) ??
+          (automatic ? catalog.workflows.find(item => (item.kind === provider || item.kind === "git") && item.enabled && workflowAvailable(item, projectId)) : undefined);
+        if (!automatic || (nodes.enabled("push") && target?.enabled && (target.kind === provider || target.kind === "git") &&
           integrations[provider] && await forgeHasCredentials(provider, project.host, signal))) {
           providerRoute = provider;
           autoRemoteHash = fingerprint(remote!);
@@ -197,7 +197,7 @@ export function createWorkflowRuns(history = createRunHistory()) {
       for (const item of calledDefaults) {
         const nodes = workflowNodes(item);
         const targetId = callTargetId(nodes.get("call"), provider);
-        const target = catalog.workflows.find(entry => entry.id === targetId && entry.enabled && entry.kind === provider);
+        const target = catalog.workflows.find(entry => entry.id === targetId && entry.enabled && (entry.kind === provider || entry.kind === "git"));
         if (ready && nodes.enabled("push") && target) {
           providerRoute = provider;
           autoRemoteHash = fingerprint(remote!);

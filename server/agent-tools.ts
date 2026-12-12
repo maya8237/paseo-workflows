@@ -183,8 +183,7 @@ export function workflowTools(deps: ToolDeps) {
           templates: [
             template("empty", "my-workflow", "Empty"),
             template("default", "my-workflow", "Default"),
-            template("github", "my-workflow", "GitHub PR workflow"),
-            template("gitlab", "my-workflow", "GitLab MR workflow"),
+            template("git", "my-workflow", "Git Repair"),
           ],
         },
       })),

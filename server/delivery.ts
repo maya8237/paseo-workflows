@@ -36,8 +36,8 @@ export async function deliveryRemote(cwd: string, signal: AbortSignal, name: str
   return url;
 }
 
-export function deliveryForge(kind: "default" | Forge, remote: string): Forge {
-  if (kind !== "default") return kind;
+export function deliveryForge(kind: "default" | "git" | Forge, remote: string): Forge {
+  if (kind !== "default" && kind !== "git") return kind;
   return remoteProject(remote).host === "github.com" ? "github" : "gitlab";
 }
 
@@ -50,7 +50,7 @@ export function validateDelivery(options: DeliveryOptions) {
   }
 }
 
-export async function runDelivery(cwd: string, kind: "default" | Forge, o: DeliveryOptions, h: Hooks) {
+export async function runDelivery(cwd: string, kind: "default" | "git" | Forge, o: DeliveryOptions, h: Hooks) {
   const g = (...args: string[]) => git(cwd, h.signal, ...args);
   const settings = h.integrations ?? defaultIntegrations;
   const issue = integrationIssue(kind, settings);

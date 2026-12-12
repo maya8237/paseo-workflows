@@ -244,6 +244,7 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
   const nodeOptions = ([...new Set([...template(workflow.kind, workflow.id, workflow.name).steps.map(node => node.stage), "fetch", "call"])] as Stage[])
     .map(stage => ({ id: stage, name: stageLabel(stage, workflow.kind), icon: stepIcons[stage], description: stepDescriptions[stage], add: () => addStep(stage) }));
   const controlOptions = [
+    { id: "custom-agent", name: "Custom agent", icon: "Bot", description: "Name an agent node and give it its own instructions.", add: () => addStep("implement", "Custom agent") },
     { id: "condition", name: "Condition", icon: "GitFork", description: "Choose a path based on command results.", add: () => addControl("condition") },
     { id: "retry", name: "Retry", icon: "RotateCcw", description: "Repeat a path with an attempt limit.", add: () => addControl("retry") },
   ];
@@ -251,7 +252,7 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
   const updateStep = (next: Step) => edit({ ...workflow, graph: { ...workflow.graph,
     nodes: workflow.graph.nodes.map(node => node.id === selected ? node.kind === "legacy-delivery"
       ? { ...node, steps: node.steps!.map((step, index) => index === deliveryIndex ? next : step) } : { ...node, step: next } : node) } });
-  const addStep = (stage: Stage) => {
+  const addStep = (stage: Stage, name?: string) => {
     const preset = stage === "fetch"
       ? { stage, enabled: true, agentId: null, before: [], after: [], commands: [] }
       : stage === "call"
@@ -264,7 +265,7 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
       const graph = workflow.graph;
       const id = graphNodeId(graph.nodes);
       const previous = graph.nodes.find(node => node.id === selected) ?? graph.nodes.find(node => !node.next && !node.failure && node.kind === "step");
-      const node: GraphNode = { id, kind: "step", step: { ...proposed, enabled: true }, next: previous?.next ?? null };
+      const node: GraphNode = { id, name, kind: "step", step: { ...proposed, enabled: true }, next: previous?.next ?? null };
       edit({ ...workflow, graph: { entry: graph.entry ?? id,
         nodes: [...graph.nodes.map(node => node.id === previous?.id ? { ...node, next: id } : node), node] } });
       select(id); setInspectorOpen(true);
@@ -395,6 +396,9 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
               </View>)}
             </>}
             {agentStages.has(step.stage) && <>
+              <Field label="Node instructions" value={step.instructions ?? ""} edit={instructions => updateStep({ ...step, instructions })}
+                multiline hint="Applies only to this node. Shared agent instructions and skills still apply."
+                placeholder="Describe what this node should do and how to check the result." />
               <Text style={styles.muted}>Agent</Text>
               <Choices items={visibleAgents.some(agent => agent.id === step.agentId) ? visibleAgents
                 : [...visibleAgents, ...catalog.agents.filter(agent => agent.id === step.agentId)]} selected={step.agentId ? [step.agentId] : []}
@@ -404,7 +408,7 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
                 borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background }}>
                 <Text style={styles.caption}>AGENT INSTRUCTIONS · {selectedAgent.name}</Text>
                 <Text selectable style={styles.body}>{selectedAgent.instructions || "No extra agent instructions configured."}</Text>
-                <Text style={styles.muted}>Edit these shared instructions under Library → Agents → {selectedAgent.name}.</Text>
+                <Text style={styles.muted}>Edit shared instructions and assigned skills under Library → Agents → {selectedAgent.name}. Create and edit skills under Library → Skills.</Text>
                 {selectedAgent.skills.map(id => {
                   const skill = catalog.skills.find(item => item.id === id);
                   return skill ? <View key={id} style={{ gap: 4 }}>
@@ -418,20 +422,22 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
             {step.stage === "implement" && <IfChecks checks={step.ifChecks ?? []} workflow={workflow}
               hooks={catalog.hooks} workspace={workspace} hostId={hostId} edit={ifChecks => updateStep({ ...step, ifChecks })} />}
             {commandStages.has(step.stage) && <>
+              <Text style={styles.muted}>Run these commands in the workflow checkout. Exit code 0 passes; a failure follows this node’s On failure connection, if connected.</Text>
               {step.commands.map((item, index) => (
                 <View key={index} style={styles.section}>
                   <CommandFields item={item} edit={next => updateStep({
                     ...step, commands: step.commands.map((command, at) => at === index ? next : command),
                   })} />
-                  <Action label="Remove command" onPress={() => updateStep({
+                  <Action label="Remove check command" onPress={() => updateStep({
                     ...step, commands: step.commands.filter((_, at) => at !== index),
                   })} />
                 </View>
               ))}
-              <Action label="Add command" onPress={() => updateStep({ ...step, commands: [...step.commands, commandDefaults()] })} />
+              <Action label="Add check command" onPress={() => updateStep({ ...step, commands: [...step.commands, commandDefaults()] })} />
             </>}
             <View style={{ gap: 8, borderTopWidth: 1, borderColor: colors.border, paddingTop: 12 }}>
               <Text style={styles.heading}>Hooks</Text>
+              <Text style={styles.muted}>Assign before/after hooks to this node, including custom agent nodes. Edit shared hook commands under Library → Hooks.</Text>
               {catalog.hooks.length ? <>
                 <Text style={styles.caption}>BEFORE STEP</Text>
                 <Checklist items={catalog.hooks} selected={step.before}
@@ -493,10 +499,10 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
               </>}
             </View>
             <Toggle label="Workflow enabled" value={workflow.enabled} edit={enabled => edit({ ...workflow, enabled })} />
-            {workflow.kind === "default" && <Toggle label="Automatically use GitHub or GitLab delivery"
+            {workflow.kind === "default" && <Toggle label="Automatically use Git Repair"
               value={workflow.autoRoute ?? false}
               edit={autoRoute => edit({ ...workflow, autoRoute })} />}
-            {workflow.kind === "default" && <Text style={styles.muted}>After local work, use the selected Git remote’s GitHub PR or GitLab MR workflow when Push is enabled and that integration is enabled and signed in. Otherwise, skip remote delivery and stay local. This does not choose an AI provider or MCP server.</Text>}
+            {workflow.kind === "default" && <Text style={styles.muted}>After local work, use Git Repair when Push is enabled and the Git remote’s integration is enabled and signed in. Git Repair selects GitHub or GitLab from the remote. Otherwise, skip remote delivery and stay local. This does not choose an AI provider or MCP server.</Text>}
             <Toggle label="Hide from workflow picker" value={workflow.hidden ?? false}
               edit={hidden => edit({ ...workflow, hidden })} />
             <Text style={styles.muted}>Other workflows can still call this workflow.</Text>
@@ -596,7 +602,7 @@ export function Library({ catalog, edit, cwd, wide }: {
         <Action label="From providers" active={source === "provider"} onPress={() => setSource("provider")} />
       </View>
       {source === "provider" ? <ProviderLibrary kind={kind} cwd={cwd} /> : <>
-      <Text style={styles.muted}>Entries you create and assign to workflow steps. Choose From providers to discover native Claude/Codex definitions.</Text>
+      <Text style={styles.muted}>Create and edit workflow agents, skills, and hooks here, then assign them to any compatible node. From providers lists native definitions managed by that provider; edit those in the provider’s own configuration.</Text>
       <View style={wide ? styles.split : styles.stack}>
         <View style={[styles.section, wide && { width: 242 }, { gap: 9, padding: 12 }]}>
           <View style={styles.row}><Action label={category.add} icon="Plus" primary onPress={add} /></View>

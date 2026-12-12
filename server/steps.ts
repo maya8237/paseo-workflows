@@ -117,10 +117,11 @@ export function stepsFor(
     return commands.hooks(node(stage)?.[position] ?? [], stageLabel(stage, workflow.kind), position);
   };
   const agent = (stage: Stage, prompt: string, afterTurn?: (message: string) => Promise<string | undefined>) => {
-    const id = node(stage)?.agentId;
+    const step = node(stage);
+    const id = step?.agentId;
     const config = id ? agents.get(id) : undefined;
     if (!config) throw new Error(`Choose an agent for ${stageLabel(stage, workflow.kind)}.`);
-    return runAgent(config.agent, [prompt, config.instructions].filter(Boolean).join("\n\n"), afterTurn);
+    return runAgent(config.agent, [prompt, config.instructions, step?.instructions].filter(Boolean).join("\n\n"), afterTurn);
   };
 
   return {

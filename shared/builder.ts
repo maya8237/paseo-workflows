@@ -19,6 +19,7 @@ const deliveryOrder = ["branch", "commit", "review", "push", "mergeRequest", "wa
 
 const stageOrder = {
   default: ["fetch", "plan", "implement", "check", "review", "fix", "final", "commit", "push", "mergeRequest", "watch", "call"],
+  git: deliveryOrder,
   gitlab: deliveryOrder,
   github: deliveryOrder,
 } as const satisfies Record<string, readonly Stage[]>;
@@ -63,6 +64,7 @@ export const step = z.object({
   after: z.array(id).max(20),
   commands: z.array(command).max(20),
   ifChecks: z.array(ifCheck).max(20).optional(),
+  instructions: z.string().max(8000).optional(),
 });
 export const graphNode = z.object({
   id, name: z.string().trim().min(1).max(100).optional(),
@@ -80,7 +82,7 @@ export const workflow = named.extend({
   graph: workflowGraph.optional(),
   inputs: z.array(workflowInput).max(20).optional(),
   customized: z.boolean().optional(),
-  kind: z.enum(["default", "gitlab", "github"]),
+  kind: z.enum(["default", "git", "gitlab", "github"]),
   projectId: z.string().min(1).max(512).optional(),
   enabled: z.boolean(),
   hidden: z.boolean().optional(),
@@ -144,6 +146,7 @@ export type WorkflowTemplate = Workflow["kind"] | "empty";
 export const templateDescriptions: Record<WorkflowTemplate, string> = {
   empty: "No steps. Add only the steps you need.",
   default: "Plan, implement, check, review, and fix a coding task. Includes a local commit; remote delivery starts off.",
+  git: "Branch, commit, review, push, open a PR or MR, watch CI, and fix failed jobs using the Git remote’s provider.",
   github: "Branch, commit, review, push, open a GitHub PR, watch CI, and fix failed jobs.",
   gitlab: "Branch, commit, review, push, open a GitLab MR, watch CI, and fix failed jobs.",
 };
@@ -166,7 +169,7 @@ export function template(kind: WorkflowTemplate, newId: string, name: string): W
   if (shippedDefault) {
     result.steps.push({
       stage: "call", enabled: true, agentId: null, targetWorkflowId: null,
-      routes: { github: "github-pr-repair", gitlab: "gitlab-mr-repair" },
+      routes: { github: "git-repair", gitlab: "git-repair" },
       before: [], after: [], commands: [],
     });
   }
@@ -175,10 +178,10 @@ export function template(kind: WorkflowTemplate, newId: string, name: string): W
 
 const catalogSchema = z.object({
   genericAgentsSeeded: z.boolean().optional(),
+  gitRepairSeeded: z.boolean().optional(),
   workflows: z.array(workflow).max(100).default(() => [
     template("default", "default", "Default"),
-    template("gitlab", "gitlab-mr-repair", "GitLab MR Repair"),
-    template("github", "github-pr-repair", "GitHub PR Repair"),
+    template("git", "git-repair", "Git Repair"),
   ]),
   agents: z.array(agent).max(100).default(() => defaultAgents.map(item => ({ ...item, skills: [...item.skills] }))),
   skills: z.array(skill).max(100).default([]),
