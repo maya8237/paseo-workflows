@@ -1,6 +1,6 @@
 {
   "name": "paseo-workflows",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Build coding workflows and repair GitHub and GitLab CI with Paseo agents.",
   "author": "maya8237",

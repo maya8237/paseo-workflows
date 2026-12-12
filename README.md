@@ -1,6 +1,6 @@
 # Paseo Workflows
 
-Design reusable coding workflows in Paseo. A workflow is a sequence of connected steps: it can ask an agent to do work, run checks, and hand the result to another workflow or on to a GitHub pull request or GitLab merge request. Use the visual editor to choose and configure those steps for the way you work.
+Design reusable coding workflows in Paseo. A workflow is a sequence of connected steps: it can ask an agent to do work, run checks, and hand the result to another workflow or on to a GitHub pull request or GitLab merge request. Build and update workflows in the visual editor, or ask a Paseo agent in a new supported chat to do it for you. Enable **Allow agents to manage workflows** in **Plugin Settings → Paseo Workflows → Agent tools** for chat editing.
 
 ## Install
 

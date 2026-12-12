@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.0.2
 
+- Updated the plugin overview, setup guidance, and editor screenshots.
 - Added host-wide run history, global and project-scoped workflows, and project or directory targets. Git runs default to a new worktree.
 - Added an activity timeline and separate CI job status. Run times use the client’s local clock format.
 - Automated commit messages and linked PR and MR workflows to the preceding successful push.
