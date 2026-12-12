@@ -53,10 +53,7 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
   const picker = available.filter(item => showHidden || !item.hidden);
   const workflow = picker.find(item => item.id === selected) ?? (initialSchedule && selected === initialSchedule.workflowId ? undefined : picker.find(item => item.enabled) ?? picker[0]);
   const fallback = workflow ? workflowChain(catalog, workflow).workflows : [];
-  const switchIndex = fallback.findIndex(item => {
-    const call = workflowNodes(item).get("call");
-    return call?.enabled && call.routes;
-  });
+  const switchIndex = fallback.findIndex(item => workflowNodes(item).ordered.some(call => call.stage === "call" && call.enabled && call.routes));
   const chain = switchIndex < 0 ? fallback : fallback.slice(0, switchIndex + 1);
   const possible = workflow && switchIndex >= 0
     ? [...new Map([fallback, workflowChain(catalog, workflow, "github").workflows,

@@ -1,3 +1,4 @@
+import { WorkflowInvariantError } from "./invariant-error";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +28,7 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
     const branch = trackGit ? await git("symbolic-ref", "HEAD") : undefined;
     const verifyBranch = async () => {
       if (trackGit && (await git("rev-parse", "HEAD") !== startingHead || await git("symbolic-ref", "HEAD") !== branch)) {
-        throw new Error("A workflow step changed the branch or HEAD. Inspect the checkout before running delivery.");
+        throw new WorkflowInvariantError("A workflow step changed the branch or HEAD. Inspect the checkout before running delivery.");
       }
     };
     const tree = async () => {
@@ -44,7 +45,7 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
         + 'Do not plan or implement. Return only JSON: {"source":"Jira/GitLab/etc","id":"visible key or number",'
         + '"title":"title","description":"complete plain-text description","url":"optional URL"}. '
         + "If no matching item exists, fail clearly instead of inventing context.");
-      if (await tree() !== before) throw new Error("The fetcher changed the checkout.");
+      if (await tree() !== before) throw new WorkflowInvariantError("The fetcher changed the checkout.");
       if (Buffer.byteLength(result) > 32000) throw new Error("Fetched context exceeds 32 KB.");
       let reference: FetchedReference;
       try { reference = fetchedReference.parse(JSON.parse(result.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""))); }
@@ -56,7 +57,7 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
       const before = await tree();
       plan = (await h.agent("plan", `${readRules}\n\nPlan this task: ${objective}\n`
         + "Return a concrete implementation plan and acceptance checks.")).slice(0, 16000);
-      if (await tree() !== before) throw new Error("The planner changed the checkout.");
+      if (await tree() !== before) throw new WorkflowInvariantError("The planner changed the checkout.");
     }
     let task = `Objective: ${objective}\n\nPlan: ${plan || "(planning skipped)"}`;
     if (on("implement")) {
@@ -88,7 +89,7 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
             + (trackGit ? "Review git diff HEAD and inspect all untracked source files. " : "Inspect the files related to the objective and the implementation report. ")
             + "Look for correctness issues and missing checks. "
             + "Start your final reply with APPROVE or BLOCK on its own line, followed by findings.")).trim();
-          if (await tree() !== before) throw new Error("The reviewer changed the checkout.");
+          if (await tree() !== before) throw new WorkflowInvariantError("The reviewer changed the checkout.");
           if (!/^(APPROVE|BLOCK)(?:\r?\n|$)/.test(result)) {
             throw new Error("The reviewer did not return an APPROVE or BLOCK verdict.");
           }
@@ -97,7 +98,7 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
         }
         if (!feedback && on("final")) {
           const finalFailures = await h.checks("final");
-          if (await tree() !== before) throw new Error("Final checks changed files after review.");
+          if (await tree() !== before) throw new WorkflowInvariantError("Final checks changed files after review.");
           feedback = finalFailures.join("\n\n").slice(0, 16000);
         }
         if (!feedback) return before;

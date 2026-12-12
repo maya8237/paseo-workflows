@@ -12,7 +12,7 @@ const target = z.discriminatedUnion("kind", [
 ]);
 const checkoutMode = z.enum(["worktree", "current"]);
 const runAgent = z.object({
-  id: z.string(), name: z.string(), workflowId: z.string(), step: z.string(),
+  id: z.string(), name: z.string(), workflowId: z.string(), step: z.string(), nodeId: z.string().optional(),
   phase: z.enum(["running", "permission", "finished", "failed", "stopped"]),
   detail: z.string().optional(),
 });
@@ -28,7 +28,7 @@ const jobs = z.object({
 });
 export type RunJob = z.infer<typeof jobs>;
 export const fetchedReference = z.object({
-  workflowId: z.string().max(80).optional(),
+  workflowId: z.string().max(80).optional(), nodeId: z.string().max(80).optional(),
   source: z.string().trim().min(1).max(100),
   id: z.string().trim().min(1).max(250),
   title: z.string().trim().max(1000).optional(),
@@ -55,7 +55,7 @@ export const status = summary.extend({
   pipelineUrl: z.string().optional(),
   checkout: z.string().optional(),
   checkoutMode: checkoutMode.optional(),
-  activeWorkflowId: z.string().optional(),
+  activeWorkflowId: z.string().optional(), activeNodeId: z.string().optional(),
   canResume: z.boolean().optional(),
   approvalGateId: z.string().optional(),
   approvalCommit: z.string().optional(),

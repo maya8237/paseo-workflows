@@ -68,10 +68,9 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
   const selectionIds = new Set(selection.map(item => item.id));
   const allShown = filtered.length > 0 && filtered.every(item => selectionIds.has(item.id));
   const someShown = filtered.some(item => selectionIds.has(item.id));
-  const callersFor = (ids: Set<string>) => workflows.filter(item => {
-    const call = workflowNodes(item).get("call");
-    return !ids.has(item.id) && [call?.targetWorkflowId, ...Object.values(call?.routes ?? {})].some(target => target && ids.has(target));
-  });
+  const callersFor = (ids: Set<string>) => workflows.filter(item => !ids.has(item.id)
+    && workflowNodes(item).ordered.some(call => call.stage === "call"
+      && [call.targetWorkflowId, ...Object.values(call.routes ?? {})].some(target => target && ids.has(target))));
   const callers = callersFor(selectionIds);
   const deleting = workflows.filter(item => deleteIds.includes(item.id));
   const deletingIds = new Set(deleting.map(item => item.id));
@@ -185,7 +184,7 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
               </View>}
             </View>}
           {error && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
-          <FlowEditor hostId={hostId} workflow={form.workflow} catalog={snapshot.values} wide={width >= 920}
+          <FlowEditor key={form.workflow.id} hostId={hostId} workflow={form.workflow} catalog={snapshot.values} wide={width >= 920}
             edit={workflow => { if (!writing.current) setForm({ ...form, workflow, dirty: true }); }} />
         </View> : form?.action === "add" ? <View style={[styles.stack, padded]}>
           <Text style={styles.heading}>New workflow</Text>

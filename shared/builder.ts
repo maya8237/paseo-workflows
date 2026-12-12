@@ -1,5 +1,6 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
+import { graphIssue } from "./graph";
 import { workflowInput } from "./inputs";
 
 export const stages = [
@@ -63,7 +64,20 @@ export const step = z.object({
   commands: z.array(command).max(20),
   ifChecks: z.array(ifCheck).max(20).optional(),
 });
+export const graphNode = z.object({
+  id, name: z.string().trim().min(1).max(100).optional(),
+  kind: z.enum(["step", "condition", "retry", "legacy-delivery"]),
+  step,
+  next: id.nullable(), failure: id.nullable().optional(),
+  maxVisits: z.number().int().min(1).max(100).optional(),
+  position: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
+  steps: z.array(step).max(100).optional(),
+});
+export const workflowGraph = z.object({ entry: id.nullable(), nodes: z.array(graphNode).max(100) });
+export type GraphNode = z.infer<typeof graphNode>;
+export type WorkflowGraph = z.infer<typeof workflowGraph>;
 export const workflow = named.extend({
+  graph: workflowGraph.optional(),
   inputs: z.array(workflowInput).max(20).optional(),
   customized: z.boolean().optional(),
   kind: z.enum(["default", "gitlab", "github"]),
@@ -96,13 +110,16 @@ export function stageLabel(stage: Stage, kind: Workflow["kind"] = "default") {
 }
 
 export function workflowNodes(workflow: Workflow) {
-  const byStage = new Map(workflow.steps.map(step => [step.stage, step]));
+  const steps = workflow.graph ? workflow.graph.nodes.flatMap(node => node.kind === "legacy-delivery"
+    ? node.steps ?? [node.step] : node.kind === "step" ? [node.step] : []) : workflow.steps;
+  const byStage = new Map<Stage, Step>();
+  for (const step of steps) if (!byStage.has(step.stage)) byStage.set(step.stage, step);
   const order: readonly Stage[] = stageOrder[workflow.kind];
   return {
-    ordered: order.flatMap(stage => byStage.get(stage) ?? []),
+    ordered: workflow.graph ? steps : order.flatMap(stage => byStage.get(stage) ?? []),
     available: order.filter(stage => !byStage.has(stage)),
     get: (stage: Stage) => byStage.get(stage),
-    enabled: (stage: Stage) => byStage.get(stage)?.enabled ?? false,
+    enabled: (stage: Stage) => steps.some(step => step.stage === stage && step.enabled),
   };
 }
 
@@ -182,28 +199,31 @@ export function callTargetId(step: Step | undefined, route?: "github" | "gitlab"
 export function workflowChain(catalog: Catalog, entry: Workflow, route?: "github" | "gitlab") {
   const workflows: Workflow[] = [];
   const visited = new Set<string>();
-  let next: Workflow | undefined = entry;
-  while (next?.enabled) {
-    if (visited.has(next.id)) {
-      return { workflows, issue: `Workflow calls form a loop: ${[...workflows, next].map(item => item.name).join(" → ")}.` };
+  let issue: string | undefined;
+  const visit = (next: Workflow, path: string[]) => {
+    if (!next.enabled || issue) return;
+    if (path.includes(next.id)) { issue = `Workflow calls form a loop: ${[...path, next.id].join(" → ")}.`; return; }
+    if (!visited.has(next.id)) { workflows.push(next); visited.add(next.id); }
+    const calls = next.graph ? workflowNodes(next).ordered.filter(step => step.stage === "call") : [workflowNodes(next).get("call")];
+    for (const call of calls) {
+      const targetId = callTargetId(call, route);
+      const target = targetId ? catalog.workflows.find(item => item.id === targetId) : undefined;
+      if (target) visit(target, [...path, next.id]);
     }
-    visited.add(next.id);
-    workflows.push(next);
-    const targetId = callTargetId(workflowNodes(next).get("call"), route);
-    next = targetId ? catalog.workflows.find(item => item.id === targetId) : undefined;
-  }
-  return { workflows };
+  };
+  visit(entry, []);
+  return { workflows, ...(issue ? { issue } : {}) };
 }
 
 export function workflowAgents(catalog: Catalog, workflows: readonly Workflow[]) {
-  const ids = new Set(workflows.flatMap(item => item.steps.filter(step => step.enabled).map(step => step.agentId)));
+  const ids = new Set(workflows.flatMap(item => workflowNodes(item).ordered.filter(step => step.enabled).map(step => step.agentId)));
   return catalog.agents.filter(agent => ids.has(agent.id));
 }
 
 export function workflowLaunchIssue(workflows: readonly Workflow[]) {
   let hasPush = false;
   for (const [index, item] of workflows.entries()) {
-    if (index > 0 && item.kind !== "default" && !hasPush) {
+    if (index > 0 && item.kind !== "default" && !hasPush && !workflows.some(workflow => workflow.graph)) {
       return `Enable Push in an earlier workflow before calling ${item.name}.`;
     }
     hasPush ||= workflowNodes(item).enabled("push");
@@ -222,10 +242,19 @@ export function catalogIssue(catalog: Catalog) {
   for (const item of catalog.workflows) {
     if (new Set(item.inputs?.map(field => field.id)).size !== (item.inputs?.length ?? 0)) return `Workflow "${item.name}" needs unique input IDs.`;
     const nodes = workflowNodes(item);
-    if (item.steps.some((node, index) => node.stage !== nodes.ordered[index]?.stage)) {
+    if (item.graph) {
+      const issue = graphIssue(item.graph);
+      if (issue) return `${item.name}: ${issue}`;
+      for (const node of item.graph.nodes.filter(node => node.kind === "condition" || node.kind === "retry")) {
+        if ([...node.step.before, ...node.step.after].some(ref => !catalog.hooks.some(hook => hook.id === ref))) {
+          return `${item.name} → ${node.name ?? node.id} references a missing hook.`;
+        }
+      }
+    }
+    if (!item.graph && item.steps.some((node, index) => node.stage !== nodes.ordered[index]?.stage)) {
       return `Workflow "${item.name}" has an invalid step order.`;
     }
-    for (const node of item.steps) {
+    for (const node of nodes.ordered) {
       if (node.stage === "call") {
         const targets = [...new Set([node.targetWorkflowId, ...Object.values(node.routes ?? {})].filter((id): id is string => Boolean(id)))];
         if (node.enabled && !targets.length && !(item.kind === "default" && item.autoRoute)) {
@@ -257,10 +286,10 @@ export function catalogIssue(catalog: Catalog) {
       }
     }
     const on = nodes.enabled;
-    if (item.kind !== "default" && on("fix") && !(on("commit") && on("push") && on("watch"))) {
+    if (!item.graph && item.kind !== "default" && on("fix") && !(on("commit") && on("push") && on("watch"))) {
       return `${item.name} needs Commit, Push, and Watch CI jobs to repair CI.`;
     }
-    if (item.kind === "default" && ((on("push") && !on("commit")) ||
+    if (!item.graph && item.kind === "default" && ((on("push") && !on("commit")) ||
       ((on("mergeRequest") || on("watch")) && !on("push")))) {
       return `${item.name} needs Commit for Push, and Push to open a PR/MR or watch CI.`;
     }

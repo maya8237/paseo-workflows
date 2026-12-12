@@ -11,6 +11,8 @@ const pushCheckpoint = z.object({
 });
 const record = status.extend({
   continuation: z.object({
+    graph: z.object({ stack: z.array(z.object({ workflowId: z.string(), nodeId: z.string().nullable(), visits: z.record(z.string(), z.number()), afterCall: z.string().optional() })),
+      context: z.string(), feedback: z.string(), transitions: z.number() }).optional(),
     input: runInput,
     definition: z.string(),
     index: z.number().int().nonnegative(),
@@ -21,6 +23,7 @@ const record = status.extend({
     push: pushCheckpoint.optional(),
     pendingPush: pushCheckpoint.optional(),
     pushIndex: z.number().int().optional(),
+    graphPush: z.object({ workflowId: z.string(), nodeId: z.string() }).optional(),
     providerRoute: z.enum(["github", "gitlab"]).optional(),
     autoRemoteHash: z.string().optional(),
   }).optional(),

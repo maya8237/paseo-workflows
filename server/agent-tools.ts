@@ -2,7 +2,7 @@ import { defineAgentTool, type AgentToolContext, type AgentToolResult, type Plug
 import { providerLibraryRead } from "../shared/provider-library";
 import { readProviderLibrary } from "./provider-library";
 import { z } from "zod";
-import { agent, commandStages, hook, ifCheck, skill, stages, step, template, workflow, workflowNodes, type Catalog, type Workflow } from "../shared/builder";
+import { agent, graphNode, workflowGraph, commandStages, hook, ifCheck, skill, stages, step, template, workflow, workflowNodes, type Catalog, type Workflow } from "../shared/builder";
 import type { Configuration } from "../shared/plugin-info";
 import type { CatalogSnapshot } from "../shared/catalog";
 import { executeStep, read, runInput, stop, type RunInput, type Status } from "../shared/workflow";
@@ -19,10 +19,13 @@ const op = z.discriminatedUnion("op", [
   z.object({ op: z.literal("delete_skill"), id }),
   z.object({ op: z.literal("upsert_hook"), hook }),
   z.object({ op: z.literal("delete_hook"), id }),
+  z.object({ op: z.literal("upsert_node"), workflowId: id, node: graphNode }),
+  z.object({ op: z.literal("delete_node"), workflowId: id, id }),
+  z.object({ op: z.literal("set_graph"), workflowId: id, graph: workflowGraph }),
   z.object({ op: z.literal("upsert_step"), workflowId: id, step }),
   z.object({ op: z.literal("delete_step"), workflowId: id, stage: z.enum(stages) }),
-  z.object({ op: z.literal("upsert_if"), workflowId: id, check: ifCheck }),
-  z.object({ op: z.literal("delete_if"), workflowId: id, id }),
+  z.object({ op: z.literal("upsert_if"), workflowId: id, nodeId: id.optional(), check: ifCheck }),
+  z.object({ op: z.literal("delete_if"), workflowId: id, nodeId: id.optional(), id }),
 ]);
 const editInput = z.object({
   revision: z.string().min(1).max(128).describe("Revision returned by the catalog tool."),
@@ -75,6 +78,7 @@ const entryId = (item: { id: string }) => item.id;
 const stepStage = (item: { stage: string }) => item.stage;
 
 function normalize(workflow: Workflow): Workflow {
+  if (workflow.graph) return workflow;
   const { ordered } = workflowNodes(workflow);
   const valid = new Set(ordered.map(item => item.stage));
   const unsupported = workflow.steps.find(item => !valid.has(item.stage));
@@ -106,21 +110,35 @@ function applyOperation(catalog: Catalog, change: z.infer<typeof op>): Catalog {
     case "delete_skill": return { ...catalog, skills: remove(catalog.skills, change.id, entryId, "skill") };
     case "upsert_hook": return { ...catalog, hooks: upsert(catalog.hooks, change.hook, entryId) };
     case "delete_hook": return { ...catalog, hooks: remove(catalog.hooks, change.id, entryId, "hook") };
-    case "upsert_step": return changeWorkflow(catalog, change.workflowId, workflow => ({
-      ...workflow, steps: upsert(workflow.steps, change.step, stepStage),
-    }));
-    case "delete_step": return changeWorkflow(catalog, change.workflowId, workflow => ({
-      ...workflow, steps: remove(workflow.steps, change.stage, stepStage, "stage"),
-    }));
+    case "set_graph": return changeWorkflow(catalog, change.workflowId, workflow => ({ ...workflow, graph: change.graph }));
+    case "upsert_node": return changeWorkflow(catalog, change.workflowId, workflow => {
+      if (!workflow.graph) throw new Error("Use set_graph to define nodes before editing them individually.");
+      return { ...workflow, graph: { ...workflow.graph, nodes: upsert(workflow.graph.nodes, change.node, entryId) } };
+    });
+    case "delete_node": return changeWorkflow(catalog, change.workflowId, workflow => {
+      if (!workflow.graph) throw new Error("This workflow does not use graph nodes.");
+      return { ...workflow, graph: { ...workflow.graph, nodes: remove(workflow.graph.nodes, change.id, entryId, "node") } };
+    });
+    case "upsert_step": return changeWorkflow(catalog, change.workflowId, workflow => {
+      if (workflow.graph) throw new Error("Use upsert_node to edit a graph node by ID.");
+      return { ...workflow, steps: upsert(workflow.steps, change.step, stepStage) };
+    });
+    case "delete_step": return changeWorkflow(catalog, change.workflowId, workflow => {
+      if (workflow.graph) throw new Error("Use delete_node to edit a graph node by ID.");
+      return { ...workflow, steps: remove(workflow.steps, change.stage, stepStage, "stage") };
+    });
     case "upsert_if":
     case "delete_if": return changeWorkflow(catalog, change.workflowId, workflow => {
-      const implement = workflowNodes(workflow).get("implement");
+      const target = workflow.graph?.nodes.find(node => node.id === change.nodeId && node.kind === "step" && node.step.stage === "implement");
+      if (workflow.graph && !target) throw new Error("Choose an Implement nodeId for graph If checks.");
+      const implement = target?.step ?? workflowNodes(workflow).get("implement");
       if (!implement) throw new Error(`Workflow "${workflow.id}" needs an implement stage for If checks.`);
       const checks = implement.ifChecks ?? [];
       const ifChecks = change.op === "upsert_if"
         ? upsert(checks, change.check, entryId)
         : remove(checks, change.id, entryId, "If check");
-      return { ...workflow, steps: upsert(workflow.steps, { ...implement, ifChecks }, stepStage) };
+      return workflow.graph ? { ...workflow, graph: { ...workflow.graph, nodes: workflow.graph.nodes.map(node => node.id === target!.id
+        ? { ...node, step: { ...node.step, ifChecks } } : node) } } : { ...workflow, steps: upsert(workflow.steps, { ...implement, ifChecks }, stepStage) };
     });
   }
 }
@@ -170,7 +188,7 @@ export function workflowTools(deps: ToolDeps) {
           ],
         },
       })),
-    tool("edit_catalog", "Apply ordered edits atomically to saved workflows, agents, skills, hooks, stages, or Implement If checks. Upserts replace the record at its stable ID or stage. Include the current revision and any referenced records in the same edit.",
+    tool("edit_catalog", "Apply ordered edits atomically to saved workflows, agents, skills, hooks, stages, or Implement If checks. Graph workflows use set_graph/upsert_node/delete_node with unique node IDs and explicit next/failure connections; If edits require an Implement nodeId. Legacy step edits use stage IDs. Upserts replace the record at its stable ID or stage. Include the current revision and any referenced records in the same edit.",
       editInput, async ({ revision, operations }, { signal }) => {
         const saved = await deps.catalog.update(revision, catalog => {
           signal.throwIfAborted();

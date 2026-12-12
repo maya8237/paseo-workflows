@@ -1,8 +1,11 @@
 import { useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
+import { Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { stepIcons, WorkflowCanvas } from "./canvas";
+import { GraphCanvas, GraphNodeConnections, graphNodeLabel } from "./graph-canvas";
+import { graphNodeId, removeGraphNodes } from "../shared/graph-edit";
+import { migrateWorkflowGraph, type GraphNode } from "../shared/graph";
+import { stepIcons } from "./canvas";
 import {
   agentStages, commandStages, stageLabel, template, workflowAvailable, workflowNodes,
   type WorkflowTemplate, type Agent, type Catalog, type Command, type Hook, type IfCheck, type Skill, type Stage, type Step, type Workflow,
@@ -36,7 +39,7 @@ export function makeWorkflow(catalog: Catalog, kind: WorkflowTemplate, name: str
   const workflow = source ? { ...source, id, name, hidden: false } : template(kind, id, name);
   const steps = workflow.steps.map(node => node.agentId && !catalog.agents.some(agent => agent.id === node.agentId)
     ? { ...node, agentId: null, enabled: false } : node);
-  return { ...workflow, steps };
+  return source ? { ...workflow, steps } : migrateWorkflowGraph({ ...workflow, steps });
 }
 
 const addOrRemove = (ids: string[], id: string) => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
@@ -212,45 +215,75 @@ function IfChecks({ checks, workflow, hooks, workspace, hostId, edit }: {
   </View>;
 }
 
-export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, wide, hostId, workspace }: {
+export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, copy, hostId, workspace }: {
   workflow: Workflow; catalog: Catalog; edit: (next: Workflow) => void; remove?: () => void; copy?: () => void;
   activeStep?: string; wide: boolean; hostId: string; workspace?: WorkspaceTarget;
 }) {
-  const { colors, styles } = useWorkflowTheme();
+  // Display saved workflows as graphs without writing until the user edits.
+  const migrated = migrateWorkflowGraph(savedWorkflow);
+  const workflow = { ...migrated, graph: migrated.graph! };
+  const { colors, styles, focus } = useWorkflowTheme();
   const { height } = useWindowDimensions();
-  const [selected, select] = useState<Stage | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [nodeQuery, setNodeQuery] = useState("");
+  const [selected, select] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [deliveryStep, setDeliveryStep] = useState(0);
   const [projectScope, setProjectScope] = useState(Boolean(workflow.projectId));
   const nodes = workflowNodes(workflow);
-  const step = selected ? nodes.get(selected) : undefined;
-  const callers = catalog.workflows.filter(item => {
-    const call = workflowNodes(item).get("call");
-    return call?.targetWorkflowId === workflow.id || Object.values(call?.routes ?? {}).includes(workflow.id);
-  });
+  const graphNode = workflow.graph.nodes.find(node => node.id === selected);
+  const deliveryIndex = graphNode?.steps?.[deliveryStep] ? deliveryStep : 0;
+  const step = graphNode?.kind === "legacy-delivery" ? graphNode.steps?.[deliveryIndex] : graphNode?.step;
+  const callers = catalog.workflows.filter(item => workflowNodes(item).ordered.some(call => call.stage === "call"
+    && (call.targetWorkflowId === workflow.id || Object.values(call.routes ?? {}).includes(workflow.id))));
   const integrationVisible = useIntegrationVisibility();
   const visibleAgents = catalog.agents.filter(agent => !agent.hidden);
   const selectedAgent = catalog.agents.find(agent => agent.id === step?.agentId);
-  const callTarget = catalog.workflows.find(item => item.id === nodes.get("call")?.targetWorkflowId);
-  const stickyCanvas = wide && Platform.select({ web: { position: "sticky", top: 12 } as unknown as ViewStyle });
-  const updateStep = (next: Step) => edit({
-    ...workflow, steps: workflow.steps.map(node => node.stage === next.stage ? next : node),
-  });
+  const callTarget = catalog.workflows.find(item => item.id === (step?.stage === "call" ? step.targetWorkflowId : nodes.get("call")?.targetWorkflowId));
+  const openNode = (id: string | null) => { select(id); setInspectorOpen(Boolean(id)); setAdding(false); };
+  const nodeOptions = ([...new Set([...template(workflow.kind, workflow.id, workflow.name).steps.map(node => node.stage), "fetch", "call"])] as Stage[])
+    .map(stage => ({ id: stage, name: stageLabel(stage, workflow.kind), icon: stepIcons[stage], description: stepDescriptions[stage], add: () => addStep(stage) }));
+  const controlOptions = [
+    { id: "condition", name: "Condition", icon: "GitFork", description: "Choose a path based on command results.", add: () => addControl("condition") },
+    { id: "retry", name: "Retry", icon: "RotateCcw", description: "Repeat a path with an attempt limit.", add: () => addControl("retry") },
+  ];
+  const matches = [...nodeOptions, ...controlOptions].filter(item => `${item.name} ${item.description}`.toLowerCase().includes(nodeQuery.toLowerCase()));
+  const updateStep = (next: Step) => edit({ ...workflow, graph: { ...workflow.graph,
+    nodes: workflow.graph.nodes.map(node => node.id === selected ? node.kind === "legacy-delivery"
+      ? { ...node, steps: node.steps!.map((step, index) => index === deliveryIndex ? next : step) } : { ...node, step: next } : node) } });
   const addStep = (stage: Stage) => {
     const preset = stage === "fetch"
       ? { stage, enabled: true, agentId: null, before: [], after: [], commands: [] }
       : stage === "call"
       ? { stage, enabled: true, agentId: null, targetWorkflowId: null, before: [], after: [], commands: [] }
-      : template(workflow.kind, workflow.id, workflow.name).steps.find(node => node.stage === stage)!;
+      : template(workflow.kind, workflow.id, workflow.name).steps.find(node => node.stage === stage)
+        ?? { stage, enabled: true, agentId: null, before: [], after: [], commands: [] };
     const proposed = { ...preset, agentId: catalog.agents.find(agent => agent.id === preset.agentId)?.id ?? null };
-    const added = workflowNodes({ ...workflow, steps: [...workflow.steps, proposed] }).ordered;
-    edit({ ...workflow, steps: added });
-    select(stage);
+    if (workflow.graph.nodes.length >= 100) return;
+    {
+      const graph = workflow.graph;
+      const id = graphNodeId(graph.nodes);
+      const previous = graph.nodes.find(node => node.id === selected) ?? graph.nodes.find(node => !node.next && !node.failure && node.kind === "step");
+      const node: GraphNode = { id, kind: "step", step: { ...proposed, enabled: true }, next: previous?.next ?? null };
+      edit({ ...workflow, graph: { entry: graph.entry ?? id,
+        nodes: [...graph.nodes.map(node => node.id === previous?.id ? { ...node, next: id } : node), node] } });
+      select(id); setInspectorOpen(true);
+    }
     setAdding(false);
   };
+  const addControl = (kind: "condition" | "retry") => {
+    if (workflow.graph.nodes.length >= 100) return;
+    const graph = workflow.graph; const id = graphNodeId(graph.nodes);
+    const previous = graph.nodes.find(node => node.id === selected) ?? graph.nodes.findLast(node => !node.next && !node.failure && node.kind === "step");
+    const node: GraphNode = { id, kind, step: { stage: "check", enabled: true, agentId: null, before: [], after: [], commands: [] },
+      next: previous?.next ?? null, ...(kind === "retry" ? { maxVisits: 3 } : {}) };
+    edit({ ...workflow, graph: { entry: graph.entry ?? id,
+      nodes: [...graph.nodes.map(item => item.id === previous?.id ? { ...item, next: id } : item), node] } });
+    select(id); setInspectorOpen(true); setAdding(false);
+  };
   return (
-    <View style={wide ? styles.split : styles.stack}>
-      <View style={[{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel,
-        overflow: "hidden" }, wide && { flex: 1, minWidth: 0 }, stickyCanvas]}>
+    <View style={{ position: "relative", minWidth: 0 }}>
+      <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel, overflow: "hidden" }}>
         <View style={[styles.row, { paddingHorizontal: 14, paddingVertical: 10, justifyContent: "space-between",
           borderBottomWidth: 1, borderColor: colors.border }]}>
           <View style={[styles.row, { flexShrink: 1 }]}>
@@ -259,35 +292,59 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
             {!workflow.enabled && <Text style={styles.caption}>Off</Text>}
           </View>
           <View style={styles.row}>
-            {nodes.available.length > 0 && <Action label="Add step" icon="Plus" quiet active={adding}
-              onPress={() => setAdding(value => !value)} />}
+            <Action label="Settings" icon="Settings2" quiet active={inspectorOpen && !selected}
+              onPress={() => { select(null); setInspectorOpen(value => selected ? true : !value); setAdding(false); }} />
+            <Action label="Add node" icon="Plus" active={adding} disabled={workflow.graph.nodes.length >= 100}
+              onPress={() => { setAdding(value => !value); setNodeQuery(""); setInspectorOpen(false); }} />
           </View>
         </View>
-        {adding && nodes.available.length > 0 && <View style={[styles.row, { padding: 12 }]}>
-          {nodes.available.map(stage => <Action key={stage} label={stageLabel(stage, workflow.kind)} icon={stepIcons[stage]}
-            onPress={() => addStep(stage)} />)}
+        {adding && <View style={{ position: "absolute", top: 58, right: 12, width: 290, maxWidth: "94%", zIndex: 30,
+          borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel,
+          boxShadow: "0 8px 28px rgba(0,0,0,0.12)", padding: 12, gap: 10 }}>
+          <View style={[styles.row, { justifyContent: "space-between" }]}>
+            <Text style={styles.heading}>Add a node</Text>
+            <Action label="Close" icon="X" quiet onPress={() => setAdding(false)} />
+          </View>
+          <Field label="Search nodes" value={nodeQuery} edit={setNodeQuery} placeholder="Search for an action…" />
+          <ScrollView style={{ maxHeight: 280 }} keyboardShouldPersistTaps="handled">
+            {matches.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Add ${item.name}`} onPress={item.add}
+              style={({ pressed }) => [focus, { flexDirection: "row", gap: 12, padding: 11, borderRadius: 8, backgroundColor: pressed ? colors.field : "transparent" }]}>
+              <View style={{ width: 32, height: 32, borderRadius: 8, backgroundColor: colors.field, alignItems: "center", justifyContent: "center" }}>
+                <Icon name={item.icon} size={17} color={colors.text} />
+              </View>
+              <View style={{ flex: 1, gap: 2 }}><Text style={[styles.body, { fontWeight: "600" }]}>{item.name}</Text>
+                <Text numberOfLines={2} style={styles.muted}>{item.description}</Text></View>
+            </Pressable>)}
+            {!matches.length && <Text style={[styles.muted, { padding: 12 }]}>No matching actions.</Text>}
+          </ScrollView>
         </View>}
-        <WorkflowCanvas steps={nodes.ordered} kind={workflow.kind} agents={catalog.agents} callTarget={callTarget}
-          selected={step?.stage} activeStep={activeStep} open={select} />
-        <View style={[styles.row, { justifyContent: "space-between", paddingHorizontal: 15, paddingVertical: 10,
-          borderTopWidth: 1, borderColor: colors.border }]}>
-          <Text style={styles.muted}>{workflow.kind === "default" ? "Task workflow" : workflow.kind === "github" ? "GitHub delivery" : "GitLab delivery"}</Text>
-          <Text style={styles.muted}>{nodes.ordered.filter(node => node.enabled).length} / {nodes.ordered.length} steps enabled</Text>
-        </View>
+        <GraphCanvas key={workflow.id} graph={workflow.graph} kind={workflow.kind} agents={catalog.agents} workflows={catalog.workflows}
+          canvasHeight={Math.max(340, Math.min(560, height - 400))}
+          onAddNode={after => { select(after ?? null); setAdding(true); setNodeQuery(""); setInspectorOpen(false); }}
+          selected={selected} select={openNode} change={graph => edit({ ...workflow, graph })} />
       </View>
-      <View style={[{ borderRadius: 14, borderWidth: 1, borderColor: colors.border,
-        backgroundColor: colors.panel, minWidth: 0 }, wide && { width: 340 }, stickyCanvas]}>
-        <View style={{ padding: 10, borderBottomWidth: 1, borderColor: colors.border }}>
-          <View style={styles.row}>
-            <Action label="Workflow" icon="Settings2" active={!step} onPress={() => select(null)} />
-            {step && <Text style={[styles.body, { fontWeight: "700", flexShrink: 1 }]}>{stageLabel(step.stage, workflow.kind)}</Text>}
+      {inspectorOpen && <View style={{ position: "absolute", top: 62, right: 12, width: 330, maxWidth: "94%", zIndex: 20,
+        borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel, overflow: "hidden",
+        boxShadow: "0 8px 28px rgba(0,0,0,0.12)" }}>
+        <View style={[styles.row, { padding: 12, borderBottomWidth: 1, borderColor: colors.border, justifyContent: "space-between", flexWrap: "nowrap" }]}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={styles.caption}>{step ? "NODE" : "WORKFLOW"}</Text>
+            <Text numberOfLines={1} style={styles.heading}>{graphNode ? graphNodeLabel(graphNode, workflow.kind) : "Settings"}</Text>
           </View>
-          <Text style={[styles.muted, { marginTop: 6 }]}>Click a step in the diagram to edit it. Choose Workflow for general settings.</Text>
+          <Action label="Close" icon="X" quiet onPress={() => setInspectorOpen(false)} />
         </View>
-        <ScrollView nestedScrollEnabled style={{ maxHeight: Math.max(240, height - 300) }}
-          keyboardShouldPersistTaps="handled">
+        <ScrollView nestedScrollEnabled style={{ maxHeight: Math.min(400, Math.max(260, height - 430)) }} keyboardShouldPersistTaps="handled">
         {step ? (
           <View style={styles.section}>
+            {graphNode && workflow.graph && <GraphNodeConnections node={graphNode} graph={workflow.graph} kind={workflow.kind}
+              change={graph => edit({ ...workflow, graph })} />}
+            {graphNode?.kind === "legacy-delivery" && <View style={styles.stack}>
+              <Text style={styles.caption}>DELIVERY STEP SETTINGS</Text>
+              <View style={styles.row}>{(graphNode.steps ?? []).map((item, index) => <Action key={`${item.stage}-${index}`} label={stageLabel(item.stage, workflow.kind)} active={deliveryIndex === index}
+                onPress={() => setDeliveryStep(index)} />)}</View>
+              <Text style={styles.muted}>These internal delivery steps keep their original order and repair rules.</Text>
+            </View>}
+            {(!graphNode || ["step", "condition", "legacy-delivery"].includes(graphNode.kind)) && <>
             <View style={{ gap: 6 }}>
               <Text style={styles.caption}>STEP SETTINGS</Text>
               <View style={styles.row}>
@@ -295,14 +352,17 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
                 <Text style={[styles.heading, { flexShrink: 1 }]}>{stageLabel(step.stage, workflow.kind)}</Text>
               </View>
             </View>
-            <Text style={styles.muted}>{workflow.kind !== "default" && step.stage === "fix"
+            <Text style={styles.muted}>{graphNode?.kind === "condition" ? "Run commands and follow On pass when all succeed, or On failure otherwise."
+              : workflow.graph && graphNode?.kind === "step" && step.stage === "fix" ? "Ask an agent to address the earlier node’s findings. Connect this node wherever corrections are needed."
+              : workflow.kind !== "default" && step.stage === "fix"
               ? "Ask an agent to fix failed CI jobs, then commit, push, and check the next run."
               : workflow.kind !== "default" && step.stage === "review"
                 ? "Ask an agent to review before each push and gather findings before a CI repair."
                 : stepDescriptions[step.stage]}</Text>
+            {!workflow.graph && step.stage === "fix" && workflow.kind === "default" && !["check", "review", "final"].some(stage => nodes.enabled(stage as Stage)) && <Text style={[styles.body, { color: colors.danger }]}>Fix findings runs only after a check or review fails. Add and enable a check or review to connect this retry path.</Text>}
             <Toggle label="Step enabled" value={step.enabled} edit={enabled => updateStep({ ...step, enabled })} />
             {step.stage === "call" && <>
-              <Text style={styles.muted}>Workflow to call after this one succeeds</Text>
+              <Text style={styles.muted}>{workflow.graph ? "Run this workflow here, then continue to the next node." : "Workflow to call after this one succeeds"}</Text>
               {callTarget && callTarget.kind !== "default" && !nodes.enabled("push") &&
                 <Text style={styles.muted}>Enable Push here if this is the first workflow in the run.</Text>}
               <Choices items={catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId)
@@ -381,8 +441,10 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
                   change={id => updateStep({ ...step, after: addOrRemove(step.after, id) })} />
               </> : <Text style={styles.muted}>Create a hook under Library → Hooks.</Text>}
             </View>
-            <Action label="Remove step" icon="Trash2" quiet danger onPress={() => {
-              edit({ ...workflow, steps: workflow.steps.filter(node => node.stage !== step.stage) });
+            </>}
+            <Action label="Remove node" icon="Trash2" quiet danger onPress={() => {
+              edit(workflow.graph && selected ? { ...workflow, graph: removeGraphNodes(workflow.graph, [selected]) }
+                : { ...workflow, steps: workflow.steps.filter(node => node.stage !== step.stage) });
               select(null);
             }} />
           </View>
@@ -444,9 +506,10 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
             {nodes.enabled("push") && <Toggle label="Require approval before push"
               value={workflow.requirePushApproval ?? false}
               edit={requirePushApproval => edit({ ...workflow, requirePushApproval })} />}
-            <Field label={workflow.kind === "default" ? "Maximum verification rounds" : "Maximum CI repairs"}
-              value={workflow.rounds ? String(workflow.rounds) : ""}
-              edit={value => edit({ ...workflow, rounds: Number(value) })} numeric />
+            {(!workflow.graph || workflow.graph.nodes.some(node => node.kind === "legacy-delivery" && node.steps?.some(step => step.stage === "fix" && step.enabled))) &&
+              <Field label={workflow.graph || workflow.kind !== "default" ? "Maximum CI repairs" : "Maximum verification rounds"}
+                value={workflow.rounds ? String(workflow.rounds) : ""}
+                edit={value => edit({ ...workflow, rounds: Number(value) })} numeric />}
             {(copy || remove) && <View style={{ gap: 5, paddingTop: 11, borderTopWidth: 1, borderColor: colors.border }}>
               {copy && <Action label="Duplicate workflow" icon="Copy" quiet onPress={copy} />}
               {remove && callers.length > 0 && <Text style={styles.muted}>Called by {callers.map(item => item.name).join(", ")}.
@@ -456,7 +519,7 @@ export function FlowEditor({ workflow, catalog, edit, remove, copy, activeStep, 
           </Section>
         )}
         </ScrollView>
-      </View>
+      </View>}
     </View>
   );
 }
@@ -485,10 +548,11 @@ export function Library({ catalog, edit, cwd, wide }: {
   const items = kind === "agents" ? visibleAgents : catalog[kind];
   const entry = selectedAgent ?? selectedSkill ?? selectedHook;
   const category = categories[kind];
+  const configuredSteps = (flow: Workflow) => flow.graph ? flow.graph.nodes.flatMap(node => node.kind === "legacy-delivery" ? node.steps ?? [] : [node.step]) : flow.steps;
   const usedBy = selectedAgent
-    ? catalog.workflows.flatMap(flow => flow.steps.filter(node => node.agentId === id).map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`))
+    ? catalog.workflows.flatMap(flow => workflowNodes(flow).ordered.filter(node => node.agentId === id).map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`))
     : selectedSkill ? agents.filter(agent => id !== null && agent.skills.includes(id)).map(agent => agent.name)
-      : selectedHook ? catalog.workflows.flatMap(flow => flow.steps
+      : selectedHook ? catalog.workflows.flatMap(flow => configuredSteps(flow)
         .filter(node => id !== null && ([...node.before, ...node.after].includes(id) ||
           node.ifChecks?.some(check => [...check.before, ...check.after].includes(id))))
         .map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`))
