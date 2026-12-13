@@ -21,10 +21,6 @@ import { useIntegrationCredentials } from "./integrations";
 
 type Tab = "Runs" | "Editor" | "Library";
 const tabs = { Runs: "List", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
-const templateNames: Record<WorkflowTemplate, string> = {
-  empty: "New empty workflow", default: "New default workflow", "fetch-default": "Default with Fetch",
-  git: "Git Repair", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
-};
 
 export function WorkflowPanel({ workspaceId, navigation, host, params }: {
   workspaceId?: string; navigation?: PluginHostNavigationActions; host: PluginHostProps["host"];
@@ -49,6 +45,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
   const [tab, setTab] = useState<Tab>(initialNewRun || initialRunId ? "Runs" : workspace ? "Editor" : "Runs");
   const [width, setWidth] = useState(0);
   const [adding, setAdding] = useState(false);
+  const [duplicateSource, setDuplicateSource] = useState("");
   const [sharing, setSharing] = useState(false);
   const [shareText, setShareText] = useState("");
   const [importText, setImportText] = useState("");
@@ -85,7 +82,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
   };
   const add = (kind: WorkflowTemplate, source?: Workflow) => {
     if (!library) return;
-    const workflow = makeWorkflow(library, kind, source ? `${source.name.slice(0, 85)} copy` : templateNames[kind], source);
+    const workflow = makeWorkflow(library, kind, source ? `${source.name.slice(0, 85)} copy` : "New workflow", source);
     edit({ ...library, workflows: [...library.workflows, workflow] });
     select(workflow.id);
     setAdding(false);
@@ -165,7 +162,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
           <Action label="Run workflow" icon="Play" primary
             accessibilityLabel={selectedWorkflow ? `Run ${selectedWorkflow.name}` : "Run selected workflow"}
             disabled={!selectedWorkflow?.enabled || Boolean(draft) || Boolean(connectionError)} onPress={setup} />
-          <Action label="New workflow" icon="Plus" active={adding} onPress={() => setAdding(value => !value)} />
+          <Action label="New workflow" icon="Plus" active={adding} onPress={() => { setDuplicateSource(""); setAdding(value => !value); }} />
           <Action label="Share or import" icon="Share2" active={sharing} onPress={() => {
             setSharing(value => !value);
             if (selectedWorkflow && library) {
@@ -189,13 +186,16 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
             } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
           }} /></View>
         </Section>}
-        {adding && <View style={[styles.row, { alignSelf: "flex-end" }]}>
-          <Text style={styles.muted}>Templates are starting points. Empty has no steps; Default builds code; Default with Fetch fetches an item, then calls Default; Git Repair delivers changes and repairs CI.</Text>
-          <Action label="Add Empty workflow" icon="Plus" onPress={() => add("empty")} />
-          <Action label="Add Default workflow" icon="Workflow" onPress={() => add("default")} />
-          <Action label="Add Default with Fetch" icon="Download" onPress={() => add("fetch-default")} />
-          <Action label="Add Git Repair workflow" icon="GitPullRequest" onPress={() => add("git")} />
-        </View>}
+        {adding && <Section title="New workflow">
+          <View style={styles.stack}>
+            <Action label="Create empty workflow" icon="Plus" onPress={() => add("empty")} />
+            <Text style={styles.muted}>Or choose a workflow to duplicate:</Text>
+            <WorkflowPicker workflows={library.workflows} selected={library.workflows.find(item => item.id === duplicateSource)}
+              choose={setDuplicateSource} empty="No workflows to duplicate." />
+            <Action label="Duplicate workflow" icon="Copy" disabled={!library.workflows.some(item => item.id === duplicateSource)}
+              onPress={() => { const source = library.workflows.find(item => item.id === duplicateSource); if (source) add(source.kind, source); }} />
+          </View>
+        </Section>}
         {selectedWorkflow ? <>
           <Text style={styles.muted}>{selectedWorkflow.projectId ? projectName ?? "Paseo project" : "Global workflow"}</Text>
           <FlowEditor key={selectedWorkflow.id} hostId={hostId} workspace={workspace} workflow={selectedWorkflow} catalog={library}

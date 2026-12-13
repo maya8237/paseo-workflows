@@ -2,18 +2,17 @@ import { useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, SettingsSection } from "@getpaseo/plugin/client/ui";
-import { catalogIssue, templateDescriptions, workflowNodes, type WorkflowTemplate, type Workflow } from "../shared/builder";
+import { catalogIssue, workflowNodes, type Workflow } from "../shared/builder";
 import { catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, makeWorkflow } from "./builder";
 import { Action, Field } from "./controls";
 import { useWorkflowTheme } from "./theme";
-import { sortWorkflows, workflowLabel } from "./workflow-picker";
+import { sortWorkflows, workflowLabel, WorkflowPicker } from "./workflow-picker";
 import { integrationSettings } from "../shared/integrations";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { useIntegrationCredentials } from "./integrations";
 
-const workflowTypes = { empty: "Empty", default: "Default", "fetch-default": "Default with Fetch", git: "Git Repair" } as const;
-type WorkflowForm = { action: "add"; kind: WorkflowTemplate; name: string }
+type WorkflowForm = { action: "add"; sourceId?: string; name: string }
   | { action: "edit"; revision: string; workflow: Workflow; dirty: boolean };
 
 function SelectionBox({ label, checked, disabled, change }: {
@@ -112,7 +111,8 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
       setError("Enter a workflow name of 1 to 100 characters.");
       return;
     }
-    void persist([...workflows, makeWorkflow(snapshot.values, form.kind, name)]);
+    const source = workflows.find(item => item.id === form.sourceId);
+    void persist([...workflows, makeWorkflow(snapshot.values, source?.kind ?? "empty", name, source)]);
   };
   const showHistory = async () => {
     if (form?.action !== "edit") return;
@@ -189,10 +189,13 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
         </View> : form?.action === "add" ? <View style={[styles.stack, padded]}>
           <Text style={styles.heading}>New workflow</Text>
           <View style={styles.row}>
-            {(Object.keys(workflowTypes) as (keyof typeof workflowTypes)[]).map(kind => <Action key={kind} label={workflowTypes[kind]}
-              active={kind === form.kind} disabled={saving} onPress={() => setForm({ ...form, kind })} />)}
+            <Action label="Empty" active={!form.sourceId} disabled={saving} onPress={() => setForm({ ...form, sourceId: undefined })} />
+            <Action label="Duplicate existing" active={Boolean(form.sourceId)} disabled={saving}
+              onPress={() => setForm({ ...form, sourceId: workflows[0]?.id })} />
           </View>
-          <Text style={styles.muted}>{templateDescriptions[form.kind]}</Text>
+          {form.sourceId && <WorkflowPicker workflows={workflows} selected={workflows.find(item => item.id === form.sourceId)}
+            choose={sourceId => setForm({ ...form, sourceId })} empty="No workflows to duplicate." />}
+          <Text style={styles.muted}>{form.sourceId ? "Copy its steps and settings into a new workflow." : "Start with no steps and build your own workflow."}</Text>
           <Field label="Workflow name" value={form.name} edit={name => setForm({ ...form, name })} />
           <View style={styles.row}>
             <Action label="Create workflow" primary disabled={saving} onPress={saveForm} />
@@ -216,7 +219,7 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
                 value={query} onChangeText={search} style={[styles.input, focus, { flex: 1, minWidth: 0 }]} autoCorrect={false} />
             </View>
             <Action label="Add workflow" icon="Plus" primary disabled={saving} onPress={() => {
-              setForm({ action: "add", kind: "default", name: "" });
+              setForm({ action: "add", name: "" });
               setError("");
             }} />
           </View>
