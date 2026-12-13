@@ -254,6 +254,31 @@ function IfChecks({ checks, workflow, hooks, workspace, hostId, edit }: {
   </View>;
 }
 
+function StepHooks({ step, hooks, edit }: { step: Step; hooks: Hook[]; edit: (next: Step) => void }) {
+  const { colors, styles } = useWorkflowTheme();
+  const [open, setOpen] = useState(false);
+  const assigned = step.before.length + step.after.length;
+  if (!hooks.length && !assigned) return null;
+  return <View style={{ gap: 8, borderTopWidth: 1, borderColor: colors.border, paddingTop: 12 }}>
+    <View style={[styles.row, { justifyContent: "space-between" }]}>
+      {assigned > 0 && <Text style={styles.muted}>{assigned} attached {assigned === 1 ? "command" : "commands"}</Text>}
+      <Action label={open ? "Hide step commands" : "Optional step commands"} icon={open ? "ChevronUp" : "ChevronDown"}
+        quiet onPress={() => setOpen(value => !value)} />
+    </View>
+    {open && <View style={styles.stack}>
+      <Text style={styles.muted}>Optional shell commands in the workflow checkout. Before runs ahead of this step; after runs following its action. Create reusable commands under Library → Hooks.</Text>
+      {hooks.length ? <>
+        <Text style={styles.caption}>RUN BEFORE THIS STEP</Text>
+        <Checklist items={hooks} selected={step.before}
+          change={id => edit({ ...step, before: addOrRemove(step.before, id) })} />
+        <Text style={styles.caption}>RUN AFTER THIS STEP</Text>
+        <Checklist items={hooks} selected={step.after}
+          change={id => edit({ ...step, after: addOrRemove(step.after, id) })} />
+      </> : <Text style={styles.muted}>No command hooks in the library yet.</Text>}
+    </View>}
+  </View>;
+}
+
 export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, copy, hostId, workspace }: {
   workflow: Workflow; catalog: Catalog; edit: (next: Workflow) => void; remove?: () => void; copy?: () => void;
   activeStep?: string; wide: boolean; hostId: string; workspace?: WorkspaceTarget;
@@ -484,18 +509,7 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
               ))}
               <Action label="Add check command" onPress={() => updateStep({ ...step, commands: [...step.commands, commandDefaults()] })} />
             </>}
-            <View style={{ gap: 8, borderTopWidth: 1, borderColor: colors.border, paddingTop: 12 }}>
-              <Text style={styles.heading}>Command hooks</Text>
-              <Text style={styles.muted}>Hooks are optional shell commands that run immediately before or after this step. Fetch context and Plan are agent steps, not hooks. Edit shared hook commands under Library → Hooks.</Text>
-              {catalog.hooks.length ? <>
-                <Text style={styles.caption}>BEFORE STEP</Text>
-                <Checklist items={catalog.hooks} selected={step.before}
-                  change={id => updateStep({ ...step, before: addOrRemove(step.before, id) })} />
-                <Text style={styles.caption}>AFTER STEP</Text>
-                <Checklist items={catalog.hooks} selected={step.after}
-                  change={id => updateStep({ ...step, after: addOrRemove(step.after, id) })} />
-              </> : <Text style={styles.muted}>Create a hook under Library → Hooks.</Text>}
-            </View>
+            <StepHooks key={`${graphNode?.id ?? step.stage}-${deliveryIndex}`} step={step} hooks={catalog.hooks} edit={updateStep} />
             </>}
             {!managedDelivery && <Action label="Remove node" icon="Trash2" quiet danger onPress={() => {
               edit(workflow.graph && selected ? { ...workflow, graph: removeGraphNodes(workflow.graph, [selected]) }
