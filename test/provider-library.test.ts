@@ -39,8 +39,9 @@ test("native provider definitions parse metadata and expose only relevant hook/a
   const codexAgent = result.entries.find(entry => entry.provider === "codex" && entry.kind === "agents");
   assert.equal(codexAgent?.details, "Review correctness.");
   const hook = result.entries.find(entry => entry.provider === "claude" && entry.kind === "hooks");
-  assert.ok(hook?.details.includes(`touch ${marker}`));
-  assert.ok(hook?.details.includes('"timeout": 7'));
+  assert.ok(hook);
+  assert.equal(JSON.parse(hook.details).command, `touch ${marker}`);
+  assert.equal(JSON.parse(hook.details).timeout, 7);
   assert.ok(result.entries.some(entry => entry.provider === "codex" && entry.kind === "hooks" && entry.name === "notify"));
   assert.ok(!JSON.stringify(result).includes(secret), "Non-hook settings and unrelated referenced-agent secrets must stay private.");
   await assert.rejects(access(marker), { code: "ENOENT" }, "Discovery must never execute hooks.");
