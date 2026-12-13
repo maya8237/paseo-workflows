@@ -35,8 +35,7 @@ export function integrationDefault(entry: Entry): Integration | undefined {
 export function integrationDefaultVisible(entry: Entry, settings?: Integrations, credentials?: Partial<IntegrationCredentials>) {
   const integration = integrationDefault(entry);
   if (!integration) return true;
-  if (integration === "git") return (["github", "gitlab"] as const).some(provider =>
-    (!settings || settings[provider]) && credentials?.[provider] !== false);
+  if (integration === "git") return !settings || settings.github || settings.gitlab;
   const enabled = settings?.[integration];
   return (!settings || Boolean(enabled)) && credentials?.[integration] !== false;
 }
@@ -70,7 +69,11 @@ export function seedGitRepair(catalog: Catalog): Catalog {
   const oldSeeds = catalog.workflows.filter(workflow => legacyIds.some(id => workflow.id === id && pristine(workflow, workflowSeeds[id])));
   const oldDefault = catalog.workflows.find(workflow => workflow.id === "default" && pristine(workflow, legacyDefault));
   const existing = catalog.workflows.find(workflow => workflow.id === "git-repair");
-  if ((!oldSeeds.length && !oldDefault) || (existing && !pristine(existing, workflowSeeds["git-repair"]))) {
+  if (existing && !pristine(existing, workflowSeeds["git-repair"])) {
+    return { ...catalog, gitRepairSeeded: true };
+  }
+  const requiredAgents = ["reviewer", "fixer"];
+  if (!existing && requiredAgents.some(id => !catalog.agents.some(agent => agent.id === id))) {
     return { ...catalog, gitRepairSeeded: true };
   }
   const workflows = catalog.workflows.map(workflow => workflow === oldDefault ? structuredClone(workflowSeeds.default) : workflow);

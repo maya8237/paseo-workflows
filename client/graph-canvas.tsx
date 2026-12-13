@@ -52,18 +52,19 @@ function OutputPort({ node, port, active, zoom, press, start, drag, finish }: {
   }), [start, drag, finish, zoom]);
   const connected = Boolean(node[port]);
   const label = port === "failure" ? node.kind === "retry" ? "LIMIT" : "FAIL" : node.kind === "condition" ? "PASS" : "";
+  const pathColor = port === "failure" ? colors.danger : colors.success;
   return <View style={{ position: "absolute", left: tileSize - 12, top: outputY(port) - 12, zIndex: 5 }}>
     <Pressable {...responder.panHandlers} accessibilityRole="button" accessibilityLabel={`Connect ${node.id} ${port}`}
       accessibilityHint="Drag to another node, or activate to choose a connection." onPress={press} hitSlop={5}
       style={[focus, { width: 24, height: 24, alignItems: "center", justifyContent: "center" }]}>
       <View style={{ width: connected ? 10 : 17, height: connected ? 10 : 17, borderRadius: 9, borderWidth: 1.5,
-        borderColor: active ? colors.accent : colors.control, backgroundColor: active || connected ? colors.control : colors.panel,
+        borderColor: pathColor, backgroundColor: active || connected ? pathColor : colors.panel,
         alignItems: "center", justifyContent: "center" }}>
-        {!connected && <Icon name="Plus" size={10} color={colors.muted} />}
+        {!connected && <Icon name="Plus" size={10} color={active ? colors.panel : pathColor} />}
       </View>
     </Pressable>
     {label && <Text pointerEvents="none" style={{ position: "absolute", left: 26, top: 7, fontSize: 8,
-      letterSpacing: 0.6, color: colors.muted, fontWeight: "600" }}>{label}</Text>}
+      letterSpacing: 0.6, color: pathColor, fontWeight: "600" }}>{label}</Text>}
   </View>;
 }
 
@@ -237,7 +238,7 @@ export function GraphCanvas({ graph, kind, agents, workflows = [], selected, sel
               const active = activeEdge?.source === node.id && activeEdge.port === port;
               return <View key={`${node.id}-${port}`} pointerEvents="box-none" style={{ position: "absolute", width, height }}>
                 <View pointerEvents="none" style={{ position: "absolute", width, height, opacity: active ? 1 : 0.55 }}>
-                  <Edge arrow={false} color={active ? colors.accent : colors.muted} points={points} />
+                  <Edge arrow={false} color={port === "failure" ? colors.danger : colors.success} points={points} />
                 </View>
                 <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${port} connection from ${graphNodeLabel(node, kind)}`}
                   onPress={() => { setEdge({ source: node.id, port }); setConnection(undefined); }} hitSlop={8}
@@ -250,7 +251,7 @@ export function GraphCanvas({ graph, kind, agents, workflows = [], selected, sel
             }))}
             {connection && endpoint && (() => {
               const sourceIndex = graph.nodes.findIndex(node => node.id === connection.source);
-              return sourceIndex < 0 ? null : <Edge color={colors.accent} arrow={false} points={curve(connectionPoint(sourceIndex, connection.port), endpoint)} />;
+              return sourceIndex < 0 ? null : <Edge color={connection.port === "failure" ? colors.danger : colors.success} arrow={false} points={curve(connectionPoint(sourceIndex, connection.port), endpoint)} />;
             })()}
             {graph.nodes.map((node, index) => {
               const agent = agents.find(agent => agent.id === node.step.agentId);

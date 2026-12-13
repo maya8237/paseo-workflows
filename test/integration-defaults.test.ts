@@ -16,7 +16,7 @@ test("only pristine integration defaults follow integration visibility", () => {
   assert.equal(integrationDefault(github), "git");
   assert.equal(integrationDefault(fetcher), undefined);
   assert.equal(integrationDefaultVisible(github, { github: false, gitlab: false }, { github: true }), false);
-  assert.equal(integrationDefaultVisible(github, { github: true, gitlab: true }, { github: false, gitlab: false }), false);
+  assert.equal(integrationDefaultVisible(github, { github: true, gitlab: true }, { github: false, gitlab: false }), true);
   assert.equal(integrationDefaultVisible(github, { github: true, gitlab: true }, { github: true }), true);
   assert.equal(integrationDefaultVisible(fetcher, { github: false, gitlab: false }, { github: false, gitlab: false }), true);
   assert.equal(integrationDefaultVisible({ ...github, name: "My GitHub workflow" }, { github: false, gitlab: true }), true);
@@ -92,9 +92,10 @@ test("loading a customized legacy Default does not turn automatic routing on", (
 test("fetcher migration preserves a full existing agent library within schema limits", () => {
   const values = catalog();
   values.agents = Array.from({ length: 99 }, (_, index) => ({ ...defaultAgents[0], id: `user-agent-${index}` }));
-  values.workflows = [];
+  values.workflows = [template("empty", "user-workflow", "User workflow")];
   const migrated = seedGenericAgents(values);
   assert.equal(migrated.agents.length, 100);
+  assert.equal(migrated.workflows.length, 1, "A starter cannot reference missing agents in a user-owned library.");
   assert.ok(migrated.agents.slice(0, 99).every((agent, index) => agent.id === `user-agent-${index}`));
   assert.ok(workflowLibrary.schema.safeParse(migrated).success);
 });
@@ -130,6 +131,19 @@ test("new catalogs seed one Git Repair and route both providers to it", () => {
   assert.equal(values.workflows[1].kind, "git");
   assert.deepEqual(values.workflows[0].steps.find(step => step.stage === "call")?.routes, { github: "git-repair", gitlab: "git-repair" });
   assert.equal(integrationDefaultVisible(values.workflows[1], { github: false, gitlab: true }, { github: false, gitlab: true }), true);
+  assert.equal(integrationDefaultVisible(values.workflows[1], { github: true, gitlab: false }, { github: false, gitlab: false }), true,
+    "Missing credentials should show a warning at run time, not hide the workflow from the editor.");
+});
+
+test("an older catalog without repair starters gains Git Repair once", () => {
+  const existing = catalog();
+  existing.workflows = [template("default", "default", "Default")];
+  existing.workflows[0].customized = true;
+  const migrated = seedGitRepair(existing);
+  assert.deepEqual(migrated.workflows.map(workflow => workflow.id), ["default", "git-repair"]);
+  assert.equal(migrated.workflows[0].customized, true);
+  assert.equal(seedGitRepair({ ...migrated, workflows: migrated.workflows.slice(0, 1) }).workflows.length, 1,
+    "Deleting the seeded workflow must not recreate it.");
 });
 
 test("pristine provider defaults merge once without resetting earlier agent migration", () => {
