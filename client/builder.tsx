@@ -50,6 +50,9 @@ function ManagedDeliveryCanvas({ node, kind, selectedStep, selectStep, height }:
   const steps = (node.steps ?? []).map((step, index) => ({ step, index }));
   const repair = steps.find(item => item.step.stage === "fix");
   const delivery = steps.filter(item => item.step.stage !== "fix");
+  const repairPath = ["commit", "review", "push", "watch"].filter(stage =>
+    delivery.some(item => item.step.stage === stage && item.step.enabled))
+    .map(stage => stage === "watch" ? "Watch CI" : stage === "review" ? "Review" : stage === "commit" ? "Commit" : "Push");
   const card = ({ step, index }: (typeof steps)[number]) => <Pressable key={index} accessibilityRole="button"
     accessibilityLabel={`Edit ${stageLabel(step.stage, kind)}`} onPress={() => selectStep(index)}
     style={[focus, { width: 132, minHeight: 112, padding: 12, gap: 9, borderRadius: 13, borderWidth: selectedStep === index ? 2 : 1,
@@ -70,13 +73,18 @@ function ManagedDeliveryCanvas({ node, kind, selectedStep, selectStep, height }:
         {index < delivery.length - 1 && <Icon name="ArrowRight" size={17} color={colors.muted} />}
       </View>)}
     </ScrollView>
-    {repair && <View style={{ gap: 10 }}>
-      <Text style={styles.caption}>IF CI FAILS</Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+    {repair && <View style={{ gap: 10, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12 }}>
+      <Text style={styles.caption}>WATCH CI FAILS ↓</Text>
+      <ScrollView horizontal contentContainerStyle={{ flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 4 }}>
+        {delivery.some(item => item.step.stage === "review" && item.step.enabled) && <>
+          <Text style={styles.body}>Review failure</Text>
+          <Icon name="ArrowRight" size={17} color={colors.danger} />
+        </>}
         {card(repair)}
-        <Icon name="RotateCcw" size={18} color={colors.danger} />
-        <Text style={[styles.muted, { flexShrink: 1 }]}>Review, commit, push, and check CI again within the workflow’s repair limit.</Text>
-      </View>
+        <Icon name="ArrowRight" size={17} color={colors.danger} />
+        <Text style={styles.body}>{repairPath.join(" → ")} ↺</Text>
+      </ScrollView>
+      <Text style={styles.muted}>The same delivery steps run again after a fix, up to the repair limit.</Text>
     </View>}
   </View>;
 }
