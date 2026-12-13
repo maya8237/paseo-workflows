@@ -1,6 +1,6 @@
 {
   "name": "paseo-workflows",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "Build coding workflows and repair GitHub and GitLab CI with Paseo agents.",
   "author": "maya8237",
@@ -34,11 +34,11 @@
     "react-native": "0.89.0",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.75.0",
-    "zod": "4.6.7"
+    "typescript-eslint": "8.75.0"
   },
   "dependencies": {
     "smol-toml": "^1.9.1",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "zod": "4.6.7"
   }
 }
