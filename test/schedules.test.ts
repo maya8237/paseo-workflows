@@ -161,3 +161,91 @@ test("editing a one-time schedule preserves pause until explicitly enabled", asy
   assert.equal(enabled[0].enabled, true);
   assert.equal(enabled[0].nextRunAt, Date.parse("2026-12-14T13:00:00Z"));
 });
+
+test("schedule run options and parameters survive restart", async t => {
+  const home = await mkdtemp(join(tmpdir(), "paseo-schedule-options-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = join(home, "schedules.json");
+  const service = createSchedules(async () => ({ id: "unused" }), async () => ({ selected: null }), file);
+  await service.ready;
+  const draft = { name: "Configured", workflowId: "fetch", target: { kind: "directory" as const, path: "/tmp/project" },
+    objective: "", parameters: { "fetch.item": "PROJ-123" }, title: "Issue fix", remote: "upstream", jobs: ["test"], waitMinutes: 7,
+    agentOverrides: [{ id: "fetcher", provider: "codex/model", mode: "read-only", instructions: "Read item", skills: [] }],
+    checkoutMode: "current" as const, cadence: { kind: "daily" as const, localTime: "09:00", timeZone: "UTC" } };
+  const { saved } = await service.save(draft);
+  await service.dispose();
+  const restarted = createSchedules(async () => ({ id: "unused" }), async () => ({ selected: null }), file);
+  await restarted.ready;
+  t.after(() => restarted.dispose());
+  const [loaded] = await restarted.list();
+  assert.deepEqual(loaded, JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(loaded.parameters, draft.parameters);
+  assert.deepEqual(loaded.agentOverrides, draft.agentOverrides);
+});
+
+test("plugin schedule save and enable validate required inputs across call routes", async t => {
+  const { default: contribute } = await import("../index.server");
+  const { template, workflowLibrary } = await import("../shared/builder");
+  const home = await mkdtemp(join(tmpdir(), "paseo-schedule-inputs-"));
+  const previousHome = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = home;
+  const values = workflowLibrary.schema.parse({});
+  const parent = { ...template("empty", "fetch", "Fetch"), steps: [{ stage: "call" as const, enabled: true,
+    agentId: null, routes: { github: "child" }, before: [], after: [], commands: [] }] };
+  const child = { ...template("empty", "child", "Child"), inputs: [{ id: "item", name: "Issue key", required: true }] };
+  values.workflows = [parent, child, template("empty", "local", "Local"), template("gitlab", "delivery", "Delivery"),
+    { ...template("empty", "scoped", "Scoped"), projectId: "project-1" }];
+  const handlers = new Map<string, (input: unknown, context: PluginHandlerContext) => Promise<unknown>>();
+  const dispose = contribute({
+    registerSettings: ({ id }: { id: string }) => ({ read: async () => ({ status: "ready", revision: "legacy-revision",
+      values: id === "workflow-library" ? values : id === "agent-tools" ? { enabled: false } : { github: true, gitlab: true } }) }),
+    handle: ({ name }: { name: string }, handler: (input: unknown, context: PluginHandlerContext) => Promise<unknown>) => handlers.set(name, handler),
+    addHook: () => {},
+  } as unknown as Parameters<typeof contribute>[0]);
+  t.after(async () => {
+    await dispose?.();
+    if (previousHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  });
+  const context = { paseo: {} } as PluginHandlerContext;
+  const draft = { name: "Issue", workflowId: "fetch", target: { kind: "directory", path: "/tmp/project" }, objective: "",
+    checkoutMode: "worktree", cadence: { kind: "daily", localTime: "09:00", timeZone: "UTC" } };
+  const save = (schedule: unknown) => handlers.get("workflow.schedules.save")!({ schedule }, context);
+  await assert.rejects(save(draft), /Enter Issue key/);
+  await assert.rejects(save({ ...draft, workflowId: "local" }), /Enter a task or workflow input/);
+  await save({ ...draft, workflowId: "delivery" });
+  const valid = { ...draft, parameters: { "child.item": "PROJ-123" } };
+  const result = await save(valid) as { saved: { id: string; enabled: boolean } };
+  assert.equal(result.saved.enabled, false);
+  child.inputs.push({ id: "space", name: "Space", required: true });
+  await handlers.get("catalog.save")!({ revision: "legacy-revision", values }, context);
+  await assert.rejects(handlers.get("workflow.schedules.set-enabled")!({ scheduleId: result.saved.id, enabled: true }, context), /Enter Space/);
+  const feed = await handlers.get("workflow.schedules.read")!({}, context) as { schedules: { enabled: boolean }[] };
+  assert.ok(feed.schedules.every(schedule => !schedule.enabled), "Invalid enable does not change paused schedule state.");
+  await assert.rejects(save({ ...valid, workflowId: "missing" }), /enabled workflow/);
+  await assert.rejects(save({ ...draft, workflowId: "scoped", objective: "Review" }), /only in its Paseo project/);
+  await assert.rejects(save({ ...draft, workflowId: "scoped", objective: "Review", target: { kind: "project", projectId: "wrong" } }), /only in its Paseo project/);
+  await save({ ...draft, workflowId: "scoped", objective: "Review", target: { kind: "project", projectId: "project-1" } });
+});
+
+
+test("a schedule can be created enabled atomically while legacy saves remain paused", async t => {
+  const home = await mkdtemp(join(tmpdir(), "paseo-enabled-schedule-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const service = createSchedules(async () => ({ id: "unused" }), async () => ({ selected: null }), join(home, "schedules.json"),
+    () => Date.parse("2026-12-12T12:00:00Z"));
+  await service.ready;
+  t.after(() => service.dispose());
+  const draft = { name: "Run later", workflowId: "default", target: { kind: "directory" as const, path: "/tmp/project" },
+    objective: "Review", checkoutMode: "worktree" as const, cadence: { kind: "once" as const, localDate: "2026-12-13", localTime: "13:00", timeZone: "UTC" } };
+  const legacy = await service.save(draft);
+  assert.equal(legacy.saved.enabled, false);
+  const active = await service.save({ ...draft, enabled: true });
+  assert.equal(active.saved.enabled, true);
+  assert.equal(active.saved.nextRunAt, Date.parse("2026-12-13T13:00:00Z"));
+  const unchanged = await service.save({ ...draft, id: active.saved.id });
+  assert.equal(unchanged.saved.enabled, true);
+  const paused = await service.save({ ...draft, id: active.saved.id, enabled: false });
+  assert.equal(paused.saved.enabled, false);
+  assert.equal(paused.saved.nextRunAt, undefined);
+});

@@ -25,6 +25,7 @@ function createTheme(theme: PaseoTheme, pink: boolean) {
     primary: host.surface2,
     onPrimary: host.foreground,
     danger: host.statusDanger,
+    success: host.statusSuccess,
     control: host.foregroundMuted,
     switchOn: "#4b765c",
     switchOff: "#7a5053",

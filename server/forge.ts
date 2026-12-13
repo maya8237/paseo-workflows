@@ -33,8 +33,10 @@ export function jobPhase(state: string, completed = false): RunJob["phase"] {
 }
 
 export function forgeTokenEnvironment<T extends string | undefined>(replacement: T): Record<string, T> {
-  return Object.fromEntries(Object.values(forges).flatMap(({ tokenVariables }) =>
-    tokenVariables.map(name => [name, replacement])));
+  const variables = [
+    ...Object.values(forges).flatMap(({ tokenVariables }) => [...tokenVariables]),
+  ];
+  return Object.fromEntries(variables.map(name => [name, replacement]));
 }
 
 export const withoutForgeTokens = forgeTokenEnvironment(undefined);

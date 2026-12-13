@@ -4,21 +4,11 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
-import { scheduleDraft, type Schedule, type ScheduleDraft } from "../shared/schedules";
+import { scheduleDraft, schedulesRead, type Schedule, type ScheduleDraft } from "../shared/schedules";
 
-const scheduleSchema = z.object({
-  id: z.string(), name: z.string(), workflowId: z.string(),
-  target: z.discriminatedUnion("kind", [z.object({ kind: z.literal("project"), projectId: z.string() }), z.object({ kind: z.literal("directory"), path: z.string() })]),
-  objective: z.string(), checkoutMode: z.enum(["worktree", "current"]),
-  cadence: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("daily"), localTime: z.string(), timeZone: z.string(), weekdays: z.array(z.number()).optional() }),
-    z.object({ kind: z.literal("weekly"), localTime: z.string(), timeZone: z.string(), weekdays: z.array(z.number()) }),
-    z.object({ kind: z.literal("once"), localDate: z.string(), localTime: z.string(), timeZone: z.string() }),
-  ]), enabled: z.boolean(), nextRunAt: z.number().optional(), lastRunAt: z.number().optional(),
-  lastRunPhase: z.enum(["running", "succeeded", "failed", "skipped"]).optional(), lastRunId: z.string().optional(), lastMessage: z.string().optional(),
-});
+const scheduleSchema = schedulesRead.output.shape.schedules.element;
 const document = z.object({ schedules: z.array(scheduleSchema) });
-const defaultFile = join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "plugin-data", "paseo-workflows", "schedules.json");
+const defaultFile = () => join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "plugin-data", "paseo-workflows", "schedules.json");
 
 function zonedParts(date: Date, timeZone: string) {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
@@ -84,7 +74,7 @@ export function nextScheduleTime(schedule: Pick<Schedule, "cadence">, after = Da
   throw new Error("Could not find the next scheduled time.");
 }
 
-export function createSchedules(start: (schedule: Schedule, context: PluginHandlerContext) => Promise<{ id: string }>, readRun: (id: string) => Promise<{ selected: { phase: string; messages: string[] } | null }>, file = defaultFile, now = () => Date.now()) {
+export function createSchedules(start: (schedule: Schedule, context: PluginHandlerContext) => Promise<{ id: string }>, readRun: (id: string) => Promise<{ selected: { phase: string; messages: string[] } | null }>, file = defaultFile(), now = () => Date.now(), validate: (draft: ScheduleDraft) => Promise<void> = async () => {}) {
   const directory = dirname(file);
   let schedules: Schedule[] = [];
   let pending = Promise.resolve();
@@ -237,12 +227,13 @@ export function createSchedules(start: (schedule: Schedule, context: PluginHandl
     save: async (draft: ScheduleDraft) => {
       await ready; await pending;
       const parsed = scheduleDraft.parse(draft);
+      await validate(parsed);
       // Intl validates IANA timezone names; compute before replacing persisted state.
       zonedParts(new Date(), parsed.cadence.timeZone);
       if (parsed.cadence.kind === "once") nextScheduleTime({ cadence: parsed.cadence }, now());
       const id = parsed.id ?? randomUUID();
       const prior = schedules.find(item => item.id === id);
-      const saved: Schedule = { ...parsed, id, enabled: prior?.enabled ?? false,
+      const saved: Schedule = { ...parsed, id, enabled: parsed.enabled ?? prior?.enabled ?? false,
         ...(prior?.lastRunAt !== undefined ? { lastRunAt: prior.lastRunAt } : {}),
         ...(prior?.lastRunPhase ? { lastRunPhase: prior.lastRunPhase } : {}),
         ...(prior?.lastRunId ? { lastRunId: prior.lastRunId } : {}), ...(prior?.lastMessage ? { lastMessage: prior.lastMessage } : {}) };
@@ -261,6 +252,7 @@ export function createSchedules(start: (schedule: Schedule, context: PluginHandl
       const entry = schedules.find(item => item.id === id);
       if (!entry) throw new Error("This workflow schedule is unavailable.");
       if (enabled) {
+        await validate(entry);
         zonedParts(new Date(), entry.cadence.timeZone);
         const nextRunAt = nextScheduleTime(entry, now());
         if (entry.cadence.kind === "once" && entry.lastRunAt !== undefined && nextRunAt <= entry.lastRunAt) {

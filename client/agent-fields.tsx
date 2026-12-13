@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { usePaseo } from "@getpaseo/plugin/client";
-import { SettingsSelect } from "@getpaseo/plugin/client/ui";
 import type { AgentConfig, Skill } from "../shared/builder";
-import { Action, Checklist, Field, Toggle } from "./controls";
+import { Action, Checklist, Field, Toggle, CompactSelect } from "./controls";
 import { useWorkflowTheme } from "./theme";
 
 type Provider = Awaited<ReturnType<ReturnType<typeof usePaseo>["providers"]["snapshot"]>>["entries"][number];
@@ -60,15 +59,15 @@ export function AgentFields({ value, edit, skills, cwd }: {
         <Text style={styles.muted}>{problem}</Text>
         <Action label="Retry" quiet onPress={() => retry(count => count + 1)} />
       </View>}
-      <SettingsSelect label="Provider" value={providerId} disabled={!providerOptions.length}
+      <CompactSelect label="Provider" value={providerId} disabled={!providerOptions.length}
         options={providerOptions} onValueChange={id => edit({ ...value, provider: id, mode: "" })}
         hint={provider?.status === "error" || provider?.status === "unavailable"
           ? "This provider is currently unavailable on the Paseo host." : "Use a provider configured on this Paseo host."} />
-      <SettingsSelect label="Model" value={modelId}
+      <CompactSelect label="Model" value={modelId}
         options={[{ value: "", label: "Provider default" }, ...keepChoice(models, modelId)]}
         disabled={!models.length && !modelId}
         onValueChange={model => edit({ ...value, provider: model ? `${providerId}/${model}` : providerId })} />
-      <SettingsSelect label="Mode" value={value.mode}
+      <CompactSelect label="Mode" value={value.mode}
         options={[{ value: "", label: "Provider default" }, ...keepChoice(modeOptions, value.mode)]}
         disabled={!modeOptions.length && !value.mode}
         onValueChange={modeId => edit({ ...value, mode: modeId })}

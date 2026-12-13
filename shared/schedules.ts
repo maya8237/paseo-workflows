@@ -1,5 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { inputValues } from "./inputs";
+import { runInput } from "./workflow";
 
 const id = z.string().min(1).max(120);
 const target = z.discriminatedUnion("kind", [
@@ -16,8 +18,14 @@ const cadence = z.discriminatedUnion("kind", [
   }, "Enter a real calendar date."), localTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), timeZone: z.string().min(1).max(100) }),
 ]);
 export const scheduleDraft = z.object({
+  enabled: z.boolean().optional(),
   id: id.optional(), name: z.string().trim().min(1).max(120), workflowId: z.string().min(1).max(80), target,
-  objective: z.string().trim().min(1).max(16000), checkoutMode: z.enum(["worktree", "current"]).default("worktree"), cadence,
+  parameters: inputValues.optional(),
+  objective: runInput.shape.objective,
+  title: runInput.shape.title.optional(), remote: runInput.shape.remote.optional(),
+  jobs: runInput.shape.jobs.optional(), waitMinutes: runInput.shape.waitMinutes.optional(),
+  agentOverrides: runInput.shape.agentOverrides,
+  checkoutMode: z.enum(["worktree", "current"]).default("worktree"), cadence,
 });
 const schedule = scheduleDraft.extend({
   id, enabled: z.boolean(), nextRunAt: z.number().optional(), lastRunAt: z.number().optional(),

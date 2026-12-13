@@ -8,6 +8,11 @@ export function workflowLabel(workflow: Workflow) {
   return `${workflow.name}${workflow.hidden ? " · Hidden" : ""}${workflow.enabled ? "" : " · Off"}`;
 }
 
+const workflowNames = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+export function sortWorkflows(workflows: readonly Workflow[]): Workflow[] {
+  return [...workflows].sort((a, b) => workflowNames.compare(a.name, b.name) || a.id.localeCompare(b.id));
+}
+
 export function WorkflowPicker({ workflows, selected, choose, empty, disabled }: {
   workflows: readonly Workflow[];
   selected?: Workflow;
@@ -20,8 +25,8 @@ export function WorkflowPicker({ workflows, selected, choose, empty, disabled }:
   const [query, search] = useState("");
   if (!workflows.length) return <Text style={styles.muted}>{empty}</Text>;
 
-  const filtered = workflows.filter(item => workflowLabel(item).toLowerCase().includes(query.trim().toLowerCase()));
-  return <View style={{ gap: 6, minWidth: 0 }}>
+  const filtered = sortWorkflows(workflows.filter(item => workflowLabel(item).toLowerCase().includes(query.trim().toLowerCase())));
+  return <View style={{ gap: 6, minWidth: 0, alignSelf: "flex-start", maxWidth: "100%" }}>
     <Action label={selected ? `Workflow: ${workflowLabel(selected)}` : "Choose a workflow"}
       icon={open ? "ChevronUp" : "ChevronDown"} active={open} disabled={disabled}
       onPress={() => { setOpen(value => !value); search(""); }} />

@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { z } from "zod";
 import { workflow, workflowLibrary, type Catalog } from "../shared/builder";
 import type { CatalogSnapshot } from "../shared/catalog";
+import { markCustomizedDefaults, seedGenericAgents } from "../shared/integration-defaults";
 
-const completeCatalog = workflowLibrary.schema.required();
+const completeCatalog = workflowLibrary.schema.required({ workflows: true, agents: true, skills: true, hooks: true });
 const snapshotSchema = z.object({ revision: z.string().min(1), values: completeCatalog });
 const historyEntry = z.object({ revision: z.string(), savedAt: z.number(), workflowId: z.string(), workflow: workflow.nullable() });
 const documentSchema = snapshotSchema.extend({ history: z.array(historyEntry).max(200).default([]) });
@@ -27,12 +28,13 @@ export function createCatalogStore(
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         const legacy = snapshotSchema.safeParse(await loadLegacy());
         if (!legacy.success) throw new Error("The previous workflow library is invalid. Restore it before editing.");
-        return { ...legacy.data, history: [] };
+        return { ...legacy.data, values: seedGenericAgents(legacy.data.values), history: [] };
       }
       throw new Error("Could not read the saved workflow library.");
     }
     try {
-      return documentSchema.parse(JSON.parse(contents));
+      const document = documentSchema.parse(JSON.parse(contents));
+      return { ...document, values: seedGenericAgents(document.values) };
     } catch {
       throw new Error("The saved workflow library is invalid. Restore catalog.json before editing.");
     }
@@ -84,8 +86,8 @@ export function createCatalogStore(
           const { path, message } = edited.error.issues[0];
           throw new Error(path.length ? `Invalid workflow library at ${path.join(".")}. ${message}` : message);
         }
-        const snapshot = { revision: randomUUID(), values: edited.data };
-        const next = new Map(edited.data.workflows.map(item => [item.id, item]));
+        const snapshot = { revision: randomUUID(), values: markCustomizedDefaults(before, edited.data) };
+        const next = new Map(snapshot.values.workflows.map(item => [item.id, item]));
         const changes = before.workflows.filter(item => JSON.stringify(item) !== JSON.stringify(next.get(item.id)))
           .map(item => ({ revision: current.revision, savedAt: Date.now(), workflowId: item.id, workflow: item }));
         const history = [...changes, ...current.history].slice(0, 200);
@@ -115,7 +117,7 @@ export function createCatalogStore(
           : [...current.values.workflows, historic];
         const edited = completeCatalog.safeParse({ ...current.values, workflows });
         if (!edited.success) throw new Error("That version cannot be restored because its referenced library entries changed.");
-        const snapshot = { revision: randomUUID(), values: edited.data };
+        const snapshot = { revision: randomUUID(), values: markCustomizedDefaults(current.values, edited.data) };
         const currentWorkflow = current.values.workflows.find(item => item.id === workflowId);
         const history = currentWorkflow
           ? [{ revision: current.revision, savedAt: Date.now(), workflowId, workflow: currentWorkflow }, ...current.history].slice(0, 200)

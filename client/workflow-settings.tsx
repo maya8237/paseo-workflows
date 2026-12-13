@@ -1,16 +1,19 @@
 import { useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, SettingsSection } from "@getpaseo/plugin/client/ui";
-import { catalogIssue, workflowNodes, type Workflow } from "../shared/builder";
+import { catalogIssue, templateDescriptions, workflowNodes, type WorkflowTemplate, type Workflow } from "../shared/builder";
 import { catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, makeWorkflow } from "./builder";
 import { Action, Field } from "./controls";
 import { useWorkflowTheme } from "./theme";
-import { workflowLabel } from "./workflow-picker";
+import { sortWorkflows, workflowLabel } from "./workflow-picker";
+import { integrationSettings } from "../shared/integrations";
+import { integrationDefaultVisible } from "../shared/integration-defaults";
+import { useIntegrationCredentials } from "./integrations";
 
-const workflowTypes = { default: "Default", github: "GitHub PR Repair", gitlab: "GitLab MR Repair" } as const;
-type WorkflowForm = { action: "add"; kind: Workflow["kind"]; name: string }
+const workflowTypes = { empty: "Empty", default: "Default", git: "Git Repair" } as const;
+type WorkflowForm = { action: "add"; kind: WorkflowTemplate; name: string }
   | { action: "edit"; revision: string; workflow: Workflow; dirty: boolean };
 
 function SelectionBox({ label, checked, disabled, change }: {
@@ -55,16 +58,19 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
   const [showVersions, setShowVersions] = useState(false);
   const [restoreCandidate, confirmRestore] = useState<string>();
   const historyRequest = useRef(0);
+  const integrations = useSettings(integrationSettings);
+  const { credentials } = useIntegrationCredentials();
   const workflows = snapshot?.values.workflows ?? [];
-  const filtered = workflows.filter(item => workflowLabel(item).toLowerCase().includes(query.trim().toLowerCase()));
-  const selection = workflows.filter(item => selected.includes(item.id));
+  const visible = workflows.filter(item => integrationDefaultVisible(item,
+    integrations.status === "ready" ? integrations.values : undefined, credentials));
+  const filtered = sortWorkflows(visible.filter(item => workflowLabel(item).toLowerCase().includes(query.trim().toLowerCase())));
+  const selection = visible.filter(item => selected.includes(item.id));
   const selectionIds = new Set(selection.map(item => item.id));
   const allShown = filtered.length > 0 && filtered.every(item => selectionIds.has(item.id));
   const someShown = filtered.some(item => selectionIds.has(item.id));
-  const callersFor = (ids: Set<string>) => workflows.filter(item => {
-    const target = workflowNodes(item).get("call")?.targetWorkflowId;
-    return !ids.has(item.id) && target && ids.has(target);
-  });
+  const callersFor = (ids: Set<string>) => workflows.filter(item => !ids.has(item.id)
+    && workflowNodes(item).ordered.some(call => call.stage === "call"
+      && [call.targetWorkflowId, ...Object.values(call.routes ?? {})].some(target => target && ids.has(target))));
   const callers = callersFor(selectionIds);
   const deleting = workflows.filter(item => deleteIds.includes(item.id));
   const deletingIds = new Set(deleting.map(item => item.id));
@@ -178,14 +184,15 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
               </View>}
             </View>}
           {error && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
-          <FlowEditor hostId={hostId} workflow={form.workflow} catalog={snapshot.values} wide={width >= 920}
+          <FlowEditor key={form.workflow.id} hostId={hostId} workflow={form.workflow} catalog={snapshot.values} wide={width >= 920}
             edit={workflow => { if (!writing.current) setForm({ ...form, workflow, dirty: true }); }} />
         </View> : form?.action === "add" ? <View style={[styles.stack, padded]}>
           <Text style={styles.heading}>New workflow</Text>
           <View style={styles.row}>
-            {(Object.keys(workflowTypes) as Workflow["kind"][]).map(kind => <Action key={kind} label={workflowTypes[kind]}
+            {(Object.keys(workflowTypes) as (keyof typeof workflowTypes)[]).map(kind => <Action key={kind} label={workflowTypes[kind]}
               active={kind === form.kind} disabled={saving} onPress={() => setForm({ ...form, kind })} />)}
           </View>
+          <Text style={styles.muted}>{templateDescriptions[form.kind]}</Text>
           <Field label="Workflow name" value={form.name} edit={name => setForm({ ...form, name })} />
           <View style={styles.row}>
             <Action label="Create workflow" primary disabled={saving} onPress={saveForm} />

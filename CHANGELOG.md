@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.3
+
+- Added connected workflow editing with custom agent nodes, reusable skills and hooks, branching, retries, copy and paste, and clear success and failure paths.
+- Added optional Jira and Confluence setup, generic MCP fetching, required run inputs, and workflow calls that pass fetched context into Default.
+- Combined run and schedule setup, added one-time scheduling, and made workflow lists alphabetical.
+- Unified GitHub and GitLab repair into Git Repair and preserved edited workflows during catalog upgrades.
+- Added native provider agent, skill, and hook discovery with reload controls, plus broader workflow tools for agents.
+
 ## 0.0.2
 
 - Updated the plugin overview, setup guidance, and editor screenshots.

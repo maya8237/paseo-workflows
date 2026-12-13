@@ -1,6 +1,9 @@
 import { defineAgentTool, type AgentToolContext, type AgentToolResult, type PluginHandlerContext } from "@getpaseo/plugin/server";
+import { providerLibraryRead } from "../shared/provider-library";
+import { readProviderLibrary } from "./provider-library";
 import { z } from "zod";
-import { agent, commandStages, hook, ifCheck, skill, stages, step, template, workflow, workflowNodes, type Catalog, type Workflow } from "../shared/builder";
+import { agent, graphNode, workflowGraph, commandStages, hook, ifCheck, skill, stages, step, template, workflow, workflowNodes, type Catalog, type Workflow } from "../shared/builder";
+import type { Configuration } from "../shared/plugin-info";
 import type { CatalogSnapshot } from "../shared/catalog";
 import { executeStep, read, runInput, stop, type RunInput, type Status } from "../shared/workflow";
 import type { createWorkflowRuns } from "./runs";
@@ -16,10 +19,13 @@ const op = z.discriminatedUnion("op", [
   z.object({ op: z.literal("delete_skill"), id }),
   z.object({ op: z.literal("upsert_hook"), hook }),
   z.object({ op: z.literal("delete_hook"), id }),
+  z.object({ op: z.literal("upsert_node"), workflowId: id, node: graphNode }),
+  z.object({ op: z.literal("delete_node"), workflowId: id, id }),
+  z.object({ op: z.literal("set_graph"), workflowId: id, graph: workflowGraph }),
   z.object({ op: z.literal("upsert_step"), workflowId: id, step }),
   z.object({ op: z.literal("delete_step"), workflowId: id, stage: z.enum(stages) }),
-  z.object({ op: z.literal("upsert_if"), workflowId: id, check: ifCheck }),
-  z.object({ op: z.literal("delete_if"), workflowId: id, id }),
+  z.object({ op: z.literal("upsert_if"), workflowId: id, nodeId: id.optional(), check: ifCheck }),
+  z.object({ op: z.literal("delete_if"), workflowId: id, nodeId: id.optional(), id }),
 ]);
 const editInput = z.object({
   revision: z.string().min(1).max(128).describe("Revision returned by the catalog tool."),
@@ -38,11 +44,14 @@ type ToolDeps = {
   catalog: {
     read(): Promise<CatalogSnapshot>;
     update(revision: string, edit: (catalog: Catalog) => Catalog): Promise<CatalogSnapshot>;
+    versions(workflowId: string): Promise<{ revision: string; savedAt: number; workflow: Workflow | null }[]>;
+    restore(revision: string, version: string, workflowId: string): Promise<CatalogSnapshot>;
   };
   runs: Pick<ReturnType<typeof createWorkflowRuns>, "read" | "stop" | "executeStep">;
   startRun(input: RunInput, context: PluginHandlerContext): Promise<Status>;
   resumeRun(runId: string, context: PluginHandlerContext): Promise<Status>;
   enabled(): Promise<boolean>;
+  readConfiguration(): Promise<Configuration>;
   schedules: {
     list(): Promise<Schedule[]>;
     save(draft: ScheduleDraft): Promise<{ schedules: Schedule[]; saved: Schedule }>;
@@ -69,6 +78,7 @@ const entryId = (item: { id: string }) => item.id;
 const stepStage = (item: { stage: string }) => item.stage;
 
 function normalize(workflow: Workflow): Workflow {
+  if (workflow.graph) return workflow;
   const { ordered } = workflowNodes(workflow);
   const valid = new Set(ordered.map(item => item.stage));
   const unsupported = workflow.steps.find(item => !valid.has(item.stage));
@@ -100,21 +110,35 @@ function applyOperation(catalog: Catalog, change: z.infer<typeof op>): Catalog {
     case "delete_skill": return { ...catalog, skills: remove(catalog.skills, change.id, entryId, "skill") };
     case "upsert_hook": return { ...catalog, hooks: upsert(catalog.hooks, change.hook, entryId) };
     case "delete_hook": return { ...catalog, hooks: remove(catalog.hooks, change.id, entryId, "hook") };
-    case "upsert_step": return changeWorkflow(catalog, change.workflowId, workflow => ({
-      ...workflow, steps: upsert(workflow.steps, change.step, stepStage),
-    }));
-    case "delete_step": return changeWorkflow(catalog, change.workflowId, workflow => ({
-      ...workflow, steps: remove(workflow.steps, change.stage, stepStage, "stage"),
-    }));
+    case "set_graph": return changeWorkflow(catalog, change.workflowId, workflow => ({ ...workflow, graph: change.graph }));
+    case "upsert_node": return changeWorkflow(catalog, change.workflowId, workflow => {
+      if (!workflow.graph) throw new Error("Use set_graph to define nodes before editing them individually.");
+      return { ...workflow, graph: { ...workflow.graph, nodes: upsert(workflow.graph.nodes, change.node, entryId) } };
+    });
+    case "delete_node": return changeWorkflow(catalog, change.workflowId, workflow => {
+      if (!workflow.graph) throw new Error("This workflow does not use graph nodes.");
+      return { ...workflow, graph: { ...workflow.graph, nodes: remove(workflow.graph.nodes, change.id, entryId, "node") } };
+    });
+    case "upsert_step": return changeWorkflow(catalog, change.workflowId, workflow => {
+      if (workflow.graph) throw new Error("Use upsert_node to edit a graph node by ID.");
+      return { ...workflow, steps: upsert(workflow.steps, change.step, stepStage) };
+    });
+    case "delete_step": return changeWorkflow(catalog, change.workflowId, workflow => {
+      if (workflow.graph) throw new Error("Use delete_node to edit a graph node by ID.");
+      return { ...workflow, steps: remove(workflow.steps, change.stage, stepStage, "stage") };
+    });
     case "upsert_if":
     case "delete_if": return changeWorkflow(catalog, change.workflowId, workflow => {
-      const implement = workflowNodes(workflow).get("implement");
+      const target = workflow.graph?.nodes.find(node => node.id === change.nodeId && node.kind === "step" && node.step.stage === "implement");
+      if (workflow.graph && !target) throw new Error("Choose an Implement nodeId for graph If checks.");
+      const implement = target?.step ?? workflowNodes(workflow).get("implement");
       if (!implement) throw new Error(`Workflow "${workflow.id}" needs an implement stage for If checks.`);
       const checks = implement.ifChecks ?? [];
       const ifChecks = change.op === "upsert_if"
         ? upsert(checks, change.check, entryId)
         : remove(checks, change.id, entryId, "If check");
-      return { ...workflow, steps: upsert(workflow.steps, { ...implement, ifChecks }, stepStage) };
+      return workflow.graph ? { ...workflow, graph: { ...workflow.graph, nodes: workflow.graph.nodes.map(node => node.id === target!.id
+        ? { ...node, step: { ...node.step, ifChecks } } : node) } } : { ...workflow, steps: upsert(workflow.steps, { ...implement, ifChecks }, stepStage) };
     });
   }
 }
@@ -144,18 +168,26 @@ export function workflowTools(deps: ToolDeps) {
   });
 
   return [
-    tool("read_catalog", "Read the workflow catalog and its revision before editing. Includes starter templates and saved workflow, agent, skill, and hook IDs.",
+    tool("read_configuration", "Discover all plugin tools and exact input schemas, integrations and credential status, settings scopes and locations, schedules, workflow inputs, history, delivery behavior, provider MCP usage, and limitations. Read this first when managing the plugin. Settings are read-only through the installed server SDK; edit them in Plugin Settings.",
+      z.object({}), async () => ({ structuredContent: await deps.readConfiguration() })),
+    tool("catalog_history", "List or restore saved workflow versions. Restore requires the current catalog revision and a historical version revision. Referenced agents/skills/hooks must still exist.",
+      z.object({ operation: z.enum(["list", "restore"]), workflowId: id,
+        revision: z.string().min(1).optional(), version: z.string().min(1).optional() })
+        .refine(value => value.operation !== "restore" || Boolean(value.revision && value.version), "Restore requires revision and version."),
+      async input => input.operation === "list" ? { structuredContent: { versions: await deps.catalog.versions(input.workflowId) } }
+        : { structuredContent: await deps.catalog.restore(input.revision!, input.version!, input.workflowId) }),
+    tool("read_catalog", "Read the full workflow catalog and its revision before editing. Includes required run inputs, starter templates, agents and their instructions, skills, hooks, and step configuration. For integrations/settings/schedules/tool schemas, read_configuration first.",
       z.object({}), async () => ({
         structuredContent: {
           ...await deps.catalog.read(),
           templates: [
+            template("empty", "my-workflow", "Empty"),
             template("default", "my-workflow", "Default"),
-            template("github", "my-workflow", "GitHub PR workflow"),
-            template("gitlab", "my-workflow", "GitLab MR workflow"),
+            template("git", "my-workflow", "Git Repair"),
           ],
         },
       })),
-    tool("edit_catalog", "Apply ordered edits atomically to saved workflows, agents, skills, hooks, stages, or Implement If checks. Upserts replace the record at its stable ID or stage. Include the current revision and any referenced records in the same edit.",
+    tool("edit_catalog", "Apply ordered edits atomically to saved workflows, agents, skills, hooks, stages, or Implement If checks. Graph workflows use set_graph/upsert_node/delete_node with unique node IDs and explicit next/failure connections; If edits require an Implement nodeId. Legacy step edits use stage IDs. Upserts replace the record at its stable ID or stage. Include the current revision and any referenced records in the same edit.",
       editInput, async ({ revision, operations }, { signal }) => {
         const saved = await deps.catalog.update(revision, catalog => {
           signal.throwIfAborted();
@@ -184,18 +216,19 @@ export function workflowTools(deps: ToolDeps) {
         return { text: `Resumed workflow run ${resumed.id}.`, structuredContent: resumed };
       }),
     tool("manage_schedules", "Read, create, edit, enable, pause, or delete one-time and recurring workflow schedules. Each scheduled run uses its saved workflow, explicit target, and task.",
-      z.discriminatedUnion("op", [
-        z.object({ op: z.literal("list") }),
-        z.object({ op: z.literal("save"), schedule: scheduleDraft }),
-        z.object({ op: z.literal("delete"), scheduleId: z.string() }),
-        z.object({ op: z.literal("set_enabled"), scheduleId: z.string(), enabled: z.boolean() }),
-      ]), async (input, { paseo }) => {
+      z.object({ op: z.enum(["list", "save", "delete", "set_enabled"]), schedule: scheduleDraft.optional(),
+        scheduleId: z.string().min(1).optional(), enabled: z.boolean().optional() })
+        .refine(value => value.op === "list" || (value.op === "save" ? Boolean(value.schedule)
+          : Boolean(value.scheduleId) && (value.op !== "set_enabled" || value.enabled !== undefined)),
+        "Save requires schedule; delete requires scheduleId; set_enabled requires scheduleId and enabled."), async (input, { paseo }) => {
         deps.schedules.setContext({ paseo });
         if (input.op === "list") return { structuredContent: { schedules: await deps.schedules.list() } };
-        if (input.op === "save") return { text: "Saved workflow schedule.", structuredContent: await deps.schedules.save(input.schedule) };
-        if (input.op === "delete") return { text: "Deleted workflow schedule.", structuredContent: { schedules: await deps.schedules.delete(input.scheduleId) } };
-        return { text: `${input.enabled ? "Enabled" : "Paused"} workflow schedule.`, structuredContent: { schedules: await deps.schedules.setEnabled(input.scheduleId, input.enabled) } };
+        if (input.op === "save") return { text: "Saved workflow schedule.", structuredContent: await deps.schedules.save(input.schedule!) };
+        if (input.op === "delete") return { text: "Deleted workflow schedule.", structuredContent: { schedules: await deps.schedules.delete(input.scheduleId!) } };
+        return { text: `${input.enabled ? "Enabled" : "Paused"} workflow schedule.`, structuredContent: { schedules: await deps.schedules.setEnabled(input.scheduleId!, input.enabled!) } };
       }),
+    tool("read_provider_library", "Discover configured Claude/Codex skills, agents, and native hooks from standard host files. Optional absolute cwd includes inherited project definitions. Read-only; does not execute hooks or restart sessions. Returns sources, definitions and warnings, not a complete live provider inventory.",
+      providerLibraryRead.input, async ({ cwd }) => ({ structuredContent: await readProviderLibrary(cwd) })),
     tool("execute_step", "Execute an Implement If check and its selected hooks in a temporary Git checkout. Returns pass/fail and output. The target defaults to the current workspace.",
       stepInput, async ({ target, ...input }, { agent, paseo, signal }) => {
         const { values } = await deps.catalog.read();

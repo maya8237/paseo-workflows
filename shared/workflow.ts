@@ -1,5 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { inputValues } from "./inputs";
 import { agentConfig, ifCheck } from "./builder";
 
 const entityId = z.string().min(1).max(512);
@@ -11,7 +12,7 @@ const target = z.discriminatedUnion("kind", [
 ]);
 const checkoutMode = z.enum(["worktree", "current"]);
 const runAgent = z.object({
-  id: z.string(), name: z.string(), workflowId: z.string(), step: z.string(),
+  id: z.string(), name: z.string(), workflowId: z.string(), step: z.string(), nodeId: z.string().optional(),
   phase: z.enum(["running", "permission", "finished", "failed", "stopped"]),
   detail: z.string().optional(),
 });
@@ -26,6 +27,15 @@ const jobs = z.object({
   phase: z.enum(["queued", "running", "succeeded", "failed", "skipped", "cancelled", "blocked"]),
 });
 export type RunJob = z.infer<typeof jobs>;
+export const fetchedReference = z.object({
+  workflowId: z.string().max(80).optional(), nodeId: z.string().max(80).optional(),
+  source: z.string().trim().min(1).max(100),
+  id: z.string().trim().min(1).max(250),
+  title: z.string().trim().max(1000).optional(),
+  description: z.string().trim().min(1).max(24000),
+  url: z.string().url().max(2048).optional(),
+});
+export type FetchedReference = z.infer<typeof fetchedReference>;
 const summary = z.object({
   id: z.uuid(), workflowId: z.string(), workflowName: z.string(), title: z.string(),
   target: z.object({ kind: z.enum(["project", "directory", "workspace"]), label: z.string(), directory: z.string() }),
@@ -37,6 +47,7 @@ export type RunSummary = z.infer<typeof summary>;
 export const isPausedRun = (run: Pick<RunSummary, "phase">) => run.phase === "agent_stopped" || run.phase === "agent_failed";
 export const isActiveRun = (run: Pick<RunSummary, "phase">) => run.phase === "running" || run.phase === "approval" || run.phase === "stopping" || isPausedRun(run);
 export const status = summary.extend({
+  references: z.array(fetchedReference).max(20).optional(),
   messages: z.array(z.string()),
   events: z.array(runEvent).default([]),
   jobs: z.array(jobs).default([]),
@@ -44,7 +55,7 @@ export const status = summary.extend({
   pipelineUrl: z.string().optional(),
   checkout: z.string().optional(),
   checkoutMode: checkoutMode.optional(),
-  activeWorkflowId: z.string().optional(),
+  activeWorkflowId: z.string().optional(), activeNodeId: z.string().optional(),
   canResume: z.boolean().optional(),
   approvalGateId: z.string().optional(),
   approvalCommit: z.string().optional(),
@@ -57,6 +68,7 @@ export const runInput = z.object({
   target,
   checkoutMode: checkoutMode.default("worktree"),
   workflowId: z.string().min(1).max(80),
+  parameters: inputValues.optional(),
   objective: z.string().trim().max(16000),
   title: z.string().trim().max(250).default(""),
   remote: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),

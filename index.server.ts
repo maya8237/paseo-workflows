@@ -1,6 +1,11 @@
+import { providerLibraryRead } from "./shared/provider-library";
+import { readProviderLibrary } from "./server/provider-library";
+import { z } from "zod";
+import { configurationRead, pluginGuide, agentToolGuidance, type Configuration } from "./shared/plugin-info";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
-import { workflowLibrary } from "./shared/builder";
+import { workflowAvailable, workflowChain, workflowLibrary } from "./shared/builder";
 import { agentToolsSettings, catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, workflowRunAgentLabel } from "./shared/catalog";
+import { resolveWorkflowInputs } from "./shared/inputs";
 import { integrationSettings, tokenStatus } from "./shared/integrations";
 import { approvePush, executeStep, read, resume, start, stop, type RunInput } from "./shared/workflow";
 import { createCatalogStore } from "./server/catalog";
@@ -11,6 +16,7 @@ import { createSchedules } from "./server/schedules";
 import { schedulesRead, schedulesSave, schedulesDelete, schedulesSetEnabled } from "./shared/schedules";
 
 export default function contribute(server: PluginServerContext) {
+  server.handle(providerLibraryRead, ({ cwd }) => readProviderLibrary(cwd));
   const legacy = server.registerSettings(workflowLibrary);
   const catalog = createCatalogStore(async () => {
     const saved = await legacy.read();
@@ -23,10 +29,25 @@ export default function contribute(server: PluginServerContext) {
   const schedules = createSchedules(async (schedule, context) => {
     const result = await startRun({
       target: schedule.target, checkoutMode: schedule.checkoutMode, workflowId: schedule.workflowId,
-      objective: schedule.objective, title: "", remote: "origin", jobs: [], waitMinutes: 30,
+      objective: schedule.objective, parameters: schedule.parameters, title: schedule.title ?? "", remote: schedule.remote ?? "origin",
+      jobs: schedule.jobs ?? [], waitMinutes: schedule.waitMinutes ?? 30, agentOverrides: schedule.agentOverrides,
     }, context);
     return { id: result.id };
-  }, id => runs.read(id));
+  }, id => runs.read(id), undefined, undefined, async schedule => {
+    const { values } = await catalog.read();
+    const workflow = values.workflows.find(item => item.id === schedule.workflowId);
+    if (!workflow?.enabled) throw new Error("Choose an enabled workflow before scheduling it.");
+    const projectId = schedule.target.kind === "project" ? schedule.target.projectId : undefined;
+    if (!workflowAvailable(workflow, projectId)) throw new Error("This workflow is available only in its Paseo project. Choose that project as the schedule location.");
+    const chains = ([undefined, "github", "gitlab"] as const).map(route => workflowChain(values, workflow, route));
+    const issue = chains.find(chain => chain.issue)?.issue;
+    if (issue) throw new Error(issue);
+    const workflows = [...new Map(chains.flatMap(chain => chain.workflows).map(item => [item.id, item])).values()];
+    const parameters = resolveWorkflowInputs(workflows, schedule.parameters);
+    if (workflows.some(item => item.kind === "default") && !schedule.objective && !Object.keys(parameters).length) {
+      throw new Error("Enter a task or workflow input values before scheduling this workflow.");
+    }
+  });
 
   const startRun = async (input: RunInput, context: PluginHandlerContext) => {
     const [saved, configured] = await Promise.all([catalog.read(), integrations.read()]);
@@ -42,14 +63,37 @@ export default function contribute(server: PluginServerContext) {
     const saved = await agentTools.read();
     return saved.status === "ready" && saved.values.enabled;
   };
-  const tools = workflowTools({ catalog, runs, startRun, resumeRun, enabled, schedules: {
+  const tools = workflowTools({ catalog, runs, startRun, resumeRun, enabled, readConfiguration, schedules: {
     list: schedules.list, save: schedules.save, delete: schedules.delete, setEnabled: schedules.setEnabled,
     setContext: schedules.setContext,
   } });
+  async function readCredentials() {
+    const [github, gitlab] = await Promise.all([forgeHasCredentials("github"), forgeHasCredentials("gitlab")]);
+    return { github, gitlab };
+  }
+  async function readConfiguration(): Promise<Configuration> {
+    const [git, management, saved, credentials, scheduled] = await Promise.all([
+      integrations.read(), agentTools.read(), catalog.read(), readCredentials(), schedules.list(),
+    ]);
+    return configurationRead.output.parse({ guide: pluginGuide, credentials, schedules: scheduled,
+      settings: [
+        { id: "integrations", scope: "host", location: "Plugin Settings → Paseo Workflows → Integrations", status: git.status,
+          ...(git.status === "ready" ? { revision: git.revision, values: git.values } : {}) },
+        { id: "agent-tools", scope: "host", location: "Plugin Settings → Paseo Workflows → Agent tools", status: management.status,
+          ...(management.status === "ready" ? { revision: management.revision, values: management.values } : {}) },
+        { id: "workflow-library", scope: "host", location: "Workflows → Editor / Library", status: "ready", revision: saved.revision },
+        { id: "appearance", scope: "device", location: "Plugin Settings → Paseo Workflows → Appearance", status: "device-only" },
+      ],
+      tools: tools.map(tool => ({ name: tool.name, description: tool.description, scope: "interactive management chat",
+        enabled: management.status === "ready" && management.values.enabled, inputSchema: z.toJSONSchema(tool.input) })),
+    });
+  }
+  server.handle(configurationRead, () => readConfiguration());
   server.addHook("agent.open.before", async ({ request }, context) => {
     schedules.setContext(context);
     if (request.purpose !== "interactive" || request.background || request.labels[workflowRunAgentLabel] || !await enabled()) return;
-    return { ...request, tools: [...request.tools, ...tools] };
+    return { ...request, tools: [...request.tools, ...tools],
+      appendSystemPrompt: [...(request.appendSystemPrompt ?? []), agentToolGuidance] };
   });
 
   server.handle(saveCatalog, ({ revision, values }) => catalog.update(revision, () => values));
@@ -80,12 +124,7 @@ export default function contribute(server: PluginServerContext) {
     const saved = await catalog.read();
     return runs.executeStep(input, saved.values, context);
   });
-  server.handle(tokenStatus, async () => {
-    const [github, gitlab] = await Promise.all([
-      forgeHasCredentials("github"), forgeHasCredentials("gitlab"),
-    ]);
-    return { github, gitlab };
-  });
+  server.handle(tokenStatus, () => readCredentials());
   server.handle(start, startRun);
   server.handle(schedulesRead, async (_, context) => { schedules.setContext(context); return { schedules: await schedules.list() }; });
   server.handle(schedulesSave, async ({ schedule }, context) => { schedules.setContext(context); return schedules.save(schedule); });

@@ -8,7 +8,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { PaseoAgentRunResult, PaseoAgentTimelineEvent, PaseoWorkspaceAgentCreateOptions } from "@getpaseo/client";
 import { runInput, type DeliveryOptions } from "../shared/workflow";
-import { catalogIssue, workflowAvailable, workflowChain, workflowLaunchIssue, workflowLibrary, workflowNodes } from "../shared/builder";
+import { catalogIssue, template, workflowAvailable, workflowChain, workflowLaunchIssue, workflowLibrary, workflowNodes } from "../shared/builder";
 import { runDelivery } from "../server/delivery";
 import { git } from "../server/git";
 import { assessJobs } from "../server/gitlab";
@@ -91,7 +91,7 @@ async function checkout(t: TestContext, remoteUrl: string) {
   return { base, cwd, g, remote, signedLog, source };
 }
 
-test("the main workflow pushes before the PR workflow opens the PR and repairs selected CI jobs", async t => {
+test("the main workflow pushes before generic Git Repair detects GitHub and repairs selected CI jobs", async t => {
   const { base, cwd, g, remote, signedLog, source } = await checkout(t, "git@github.com:team/project.git");
   delete process.env.GITHUB_TOKEN;
   delete process.env.GH_TOKEN;
@@ -174,7 +174,7 @@ test("the main workflow pushes before the PR workflow opens the PR and repairs s
   assert.ok(initial.pushed);
   assert.equal(requests, 0);
   assert.equal(await g("log", "-1", "--format=%s"), options.commitMessage);
-  await runDelivery(cwd, "github", options, { ...hooks, pushed: initial.pushed });
+  await runDelivery(cwd, "git", options, { ...hooks, pushed: initial.pushed });
   assert.deepEqual(events, ["review push", "review fix", "fix", "review push"]);
   assert.equal(await g("rev-parse", "main"), base);
   assert.equal(await git(remote, signal, "rev-parse", "main"), base);
@@ -235,7 +235,7 @@ test("resume retries the exact pending repair push instead of the earlier pushed
   const pushed = { branch: "paseo/gitlab-repair", sha: earlier, remoteHash, fixes: 0, requiredJobs: ["build"] };
   const pendingPush = { ...pushed, sha: repaired, fixes: 1 };
   t.mock.method(globalThis, "fetch", async () => Response.json({ default_branch: "main" }));
-  const result = await runDelivery(cwd, "gitlab", {
+  const result = await runDelivery(cwd, "git", {
     title: "Pending repair", commitMessage: "Pending repair", remote: "origin", jobs: ["build"], waitMinutes: 1,
     commit: true, push: true, mergeRequest: false, branchFromDefault: false,
     watch: false, repair: false, review: false, maxFixes: 2, requirePushApproval: true,
@@ -247,7 +247,7 @@ test("resume retries the exact pending repair push instead of the earlier pushed
   assert.equal(await git(remote, signal, "rev-parse", "refs/heads/paseo/gitlab-repair"), repaired);
 });
 
-test("an existing GitLab MR receives only pushed changes and can opt out of updates", async t => {
+test("generic Git Repair detects GitLab and updates existing MR descriptions with an opt-out", async t => {
   const { cwd, remote, g } = await checkout(t, "git@gitlab.com:team/project.git");
   delete process.env.GITLAB_TOKEN;
   let token = "gitlab-pat-fixture";
@@ -282,7 +282,7 @@ test("an existing GitLab MR receives only pushed changes and can opt out of upda
   });
   const settings = { ...options, watch: false, repair: false, review: false };
   const hooks = { signal, log: () => {}, urls: () => {}, agent: async () => "APPROVE" };
-  await runDelivery(cwd, "gitlab", settings, hooks);
+  await runDelivery(cwd, "git", settings, hooks);
   assert.equal(writes, 1);
   assert.ok(description.startsWith(notes));
   assert.match(description, /source\.txt/);
@@ -290,7 +290,7 @@ test("an existing GitLab MR receives only pushed changes and can opt out of upda
   assert.doesNotMatch(description, /local-only\.md/);
   process.env.GITLAB_TOKEN = "fixture";
   token = "fixture";
-  await runDelivery(cwd, "gitlab", { ...settings, commit: false, updateDescription: false }, hooks);
+  await runDelivery(cwd, "git", { ...settings, commit: false, updateDescription: false }, hooks);
   assert.equal(writes, 1);
 });
 
@@ -306,8 +306,8 @@ test("a blocked review leaves the remote default branch untouched", async t => {
 test("delivery templates validate and GitLab picks the latest retry for a selected job", () => {
   const catalog = workflowLibrary.schema.parse({});
   assert.equal(catalogIssue(catalog), undefined);
-  const github = catalog.workflows.find(workflow => workflow.kind === "github")!;
-  assert.equal(workflowNodes(github).enabled("fix"), true);
+  const repair = catalog.workflows.find(workflow => workflow.kind === "git")!;
+  assert.equal(workflowNodes(repair).enabled("fix"), true);
   assert.equal(assessJobs([
     { id: 1, name: "build", status: "failed", web_url: "" },
     { id: 2, name: "lint", status: "failed", web_url: "" },
@@ -349,6 +349,8 @@ test("integration switches block dedicated, chained, and inferred delivery while
   const { cwd, g, base } = await checkout(t, "git@github.com:team/project.git");
   t.mock.method(globalThis, "fetch", () => assert.fail("A blocked or local-only run made an API request."));
   const catalog = workflowLibrary.schema.parse({});
+  // Explicit legacy definitions verify compatibility; shipped catalogs now use one Git Repair.
+  catalog.workflows.push(template("github", "github-pr-repair", "Legacy GitHub"), template("gitlab", "gitlab-mr-repair", "Legacy GitLab"));
   const workflow = catalog.workflows[0];
   workflow.autoRoute = false;
   workflowNodes(workflow).get("call")!.routes = undefined;
@@ -362,6 +364,10 @@ test("integration switches block dedicated, chained, and inferred delivery while
   t.after(runs.dispose);
   const githubOff = { github: false, gitlab: true };
   const gitlabOff = { github: true, gitlab: false };
+  await assert.rejects(runs.start({ ...input, workflowId: "git-repair" }, catalog, context, githubOff),
+    /GitHub integration is off/, "Generic repair validates the provider selected by the actual remote before API calls.");
+  await assert.rejects(runs.start({ ...input, workflowId: "git-repair" }, catalog, context, { github: false, gitlab: false }),
+    /Git integrations are off/);
   await assert.rejects(runs.start({ ...input, workflowId: "github-pr-repair" }, catalog, context, githubOff),
     /GitHub integration is off/);
   await assert.rejects(runs.start({ ...input, workflowId: "gitlab-mr-repair" }, catalog, context, gitlabOff),

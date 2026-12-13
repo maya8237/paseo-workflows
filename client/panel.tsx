@@ -1,22 +1,26 @@
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useRpc, useSubscription, useWorkspace, type PluginHostNavigationActions, type PluginHostProps } from "@getpaseo/plugin/client";
-import { catalogIssue, type Catalog, type Workflow } from "../shared/builder";
+import { useRpc, useSettings, useSubscription, useWorkspace, type PluginHostNavigationActions, type PluginHostProps } from "@getpaseo/plugin/client";
+import { catalogIssue, type WorkflowTemplate, type Catalog, type Workflow } from "../shared/builder";
 import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, Library, makeWorkflow } from "./builder";
 import { Action, Section } from "./controls";
 import { Runs } from "./runs";
+import type { Schedule } from "../shared/schedules";
 import { Schedules } from "./schedules";
 import { RunSetup, type WorkspaceTarget } from "./run-setup";
 import { useSelectedProject } from "./projects";
 import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
+import { integrationSettings } from "../shared/integrations";
+import { integrationDefaultVisible } from "../shared/integration-defaults";
+import { useIntegrationCredentials } from "./integrations";
 
-type Tab = "Runs" | "Schedules" | "Editor" | "Library";
-const tabs = { Runs: "List", Schedules: "CalendarClock", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
-const templateNames: Record<Workflow["kind"], string> = {
-  default: "New default workflow", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
+type Tab = "Runs" | "Editor" | "Library";
+const tabs = { Runs: "List", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
+const templateNames: Record<WorkflowTemplate, string> = {
+  empty: "New empty workflow", default: "New default workflow", git: "Git Repair", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
 };
 
 export function WorkflowPanel({ workspaceId, navigation, host }: {
@@ -43,6 +47,8 @@ function Workbench({ workspace, hostId, openAgent }: {
   const [selected, select] = useState("");
   const [error, setError] = useState("");
   const [newRun, setNewRun] = useState(false);
+  const [editingSchedule, setEditingSchedule] = useState<Schedule>();
+  const [scheduleByDefault, setScheduleByDefault] = useState(false);
   const [initialWorkflow, setInitialWorkflow] = useState<string>();
   const [runId, setRunId] = useState<string>();
   const saving = useRef(false);
@@ -51,10 +57,14 @@ function Workbench({ workspace, hostId, openAgent }: {
   const [refresh, reloadLibrary] = useState(0);
   const connection = useSubscription(watchCatalog, { refresh }, setSnapshot);
   const writeCatalog = useRpc(saveCatalog);
+  const integrations = useSettings(integrationSettings);
+  const { credentials } = useIntegrationCredentials();
 
   const library = draft?.catalog ?? snapshot?.values;
-  const hiddenCount = library?.workflows.filter(item => item.hidden).length ?? 0;
-  const picker = library?.workflows.filter(item => showHidden || !item.hidden) ?? [];
+  const visible = library?.workflows.filter(item => integrationDefaultVisible(item,
+    integrations.status === "ready" ? integrations.values : undefined, credentials)) ?? [];
+  const hiddenCount = visible.filter(item => item.hidden).length;
+  const picker = visible.filter(item => showHidden || !item.hidden);
   const selectedWorkflow = picker.find(item => item.id === selected) ?? picker[0];
   const projectName = useSelectedProject(hostId, selectedWorkflow?.projectId)?.displayName;
   const edit = (catalog: Catalog) => {
@@ -62,7 +72,7 @@ function Workbench({ workspace, hostId, openAgent }: {
       setDraft(previous => ({ catalog, revision: previous?.revision ?? snapshot.revision }));
     }
   };
-  const add = (kind: Workflow["kind"], source?: Workflow) => {
+  const add = (kind: WorkflowTemplate, source?: Workflow) => {
     if (!library) return;
     const workflow = makeWorkflow(library, kind, source ? `${source.name.slice(0, 85)} copy` : templateNames[kind], source);
     edit({ ...library, workflows: [...library.workflows, workflow] });
@@ -87,13 +97,14 @@ function Workbench({ workspace, hostId, openAgent }: {
     }
   };
   const setup = () => {
+    setEditingSchedule(undefined);
+    setScheduleByDefault(false);
     setInitialWorkflow(tab === "Editor" ? selectedWorkflow?.id : undefined);
     setTab("Runs");
     setNewRun(true);
   };
   const connectionError = connection.status === "error" ? connection.error.message
     : connection.status === "closed" ? "The workflow library disconnected." : "";
-  const settingsNeeded = tab !== "Runs" || newRun;
 
   return (
     <ScrollView onLayout={event => setWidth(event.nativeEvent.layout.width)}
@@ -114,7 +125,7 @@ function Workbench({ workspace, hostId, openAgent }: {
             <Action label={savingDraft ? "Saving…" : "Save changes"} icon="Save" primary
               disabled={savingDraft} onPress={() => void save()} />
           </>}
-          {!draft && !(tab === "Runs" && newRun) && <Action label="New run" icon="Plus" primary onPress={setup} />}
+          {!draft && tab !== "Editor" && !(tab === "Runs" && newRun) && <Action label="New run" icon="Plus" primary onPress={setup} />}
         </View>
       </View>
       <View accessibilityRole="tablist" accessibilityLabel="Workflows tabs"
@@ -128,23 +139,27 @@ function Workbench({ workspace, hostId, openAgent }: {
         </Pressable>)}
       </View>
       {error && <Text accessibilityLiveRegion="polite" selectable style={[styles.body, { color: colors.danger }]}>{error}</Text>}
-      {settingsNeeded && (!library || connectionError) && <Section title="Workflow library">
+      {(!library || connectionError) && <Section title="Workflow library">
         <Text style={styles.body}>{connectionError || "Loading workflows…"}</Text>
         {connectionError && <Action label="Reload library" onPress={() => reloadLibrary(previous => previous + 1)} />}
       </Section>}
       {tab === "Editor" && library && <>
         <View style={[styles.row, { alignItems: "flex-start" }]}>
-          {picker.length > 0 && <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0 }}>
+          {picker.length > 0 && <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
             <WorkflowPicker workflows={picker} selected={selectedWorkflow} choose={select} empty="No visible workflows." />
           </View>}
           {hiddenCount > 0 && <Action label={showHidden ? "Show visible only" : `Show hidden (${hiddenCount})`}
             icon={showHidden ? "EyeOff" : "Eye"} quiet onPress={() => setShowHidden(value => !value)} />}
+          <Action label="Run workflow" icon="Play" primary
+            accessibilityLabel={selectedWorkflow ? `Run ${selectedWorkflow.name}` : "Run selected workflow"}
+            disabled={!selectedWorkflow?.enabled || Boolean(draft) || Boolean(connectionError)} onPress={setup} />
           <Action label="New workflow" icon="Plus" active={adding} onPress={() => setAdding(value => !value)} />
         </View>
         {adding && <View style={[styles.row, { alignSelf: "flex-end" }]}>
+          <Text style={styles.muted}>Templates are starting points. Empty has no steps; Default builds code; Git Repair delivers changes and repairs CI using your Git remote.</Text>
+          <Action label="Add Empty workflow" icon="Plus" onPress={() => add("empty")} />
           <Action label="Add Default workflow" icon="Workflow" onPress={() => add("default")} />
-          <Action label="Add GitHub workflow" icon="GitPullRequest" onPress={() => add("github")} />
-          <Action label="Add GitLab workflow" icon="GitPullRequest" onPress={() => add("gitlab")} />
+          <Action label="Add Git Repair workflow" icon="GitPullRequest" onPress={() => add("git")} />
         </View>}
         {selectedWorkflow ? <>
           <Text style={styles.muted}>{selectedWorkflow.projectId ? projectName ?? "Paseo project" : "Global workflow"}</Text>
@@ -157,12 +172,21 @@ function Workbench({ workspace, hostId, openAgent }: {
         </Section>}
       </>}
       {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} wide={width >= 800} />}
-      {tab === "Schedules" && library && <Schedules catalog={library} hostId={hostId}
-        viewRun={id => { setRunId(id); setTab("Runs"); }} />}
       {tab === "Runs" && (newRun ? library && <RunSetup catalog={library} hostId={hostId} workspace={workspace}
-        initialWorkflow={initialWorkflow} unsaved={Boolean(draft)}
+        initialWorkflow={initialWorkflow} initialSchedule={editingSchedule} scheduleByDefault={scheduleByDefault} unsaved={Boolean(draft)}
+        scheduled={() => setNewRun(false)}
         launched={run => { setRunId(run.id); setNewRun(false); }} cancel={() => setNewRun(false)} />
-        : <Runs runId={runId} choose={setRunId} openAgent={openAgent} newRun={setup} wide={width >= 785} />)}
+        : <>
+          <View style={styles.stack}>
+            <Text accessibilityRole="header" style={styles.heading}>Run activity</Text>
+            <Runs runId={runId} choose={setRunId} openAgent={openAgent} newRun={setup} wide={width >= 785} />
+          </View>
+          {library && <View style={{ borderTopWidth: 1, borderColor: colors.border, paddingTop: 20, marginTop: 8 }}>
+            <Schedules catalog={library} viewRun={setRunId}
+              add={() => { setup(); setScheduleByDefault(true); }}
+              edit={schedule => { setEditingSchedule(schedule); setNewRun(true); }} />
+          </View>}
+        </>)}
     </ScrollView>
   );
 }
