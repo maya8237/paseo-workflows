@@ -34,7 +34,7 @@ test("conditions and retry gates require meaningful configuration and every cycl
   assert.match(graphIssue({ entry: "retry", nodes: [{ ...retry, next: "first" }, node("first", "second"), node("second", "first")] })!, /loop/);
 });
 
-test("legacy migration is nonmutating and idempotent, with explicit verification retries and atomic delivery", () => {
+test("legacy migration is nonmutating and idempotent, with explicit verification and CI repair loops", () => {
   const original = template("default", "coding", "Coding");
   const snapshot = structuredClone(original);
   const migrated = migrateWorkflowGraph(original);
@@ -47,8 +47,21 @@ test("legacy migration is nonmutating and idempotent, with explicit verification
   const delivery = template("gitlab", "delivery", "Delivery");
   const grouped = migrateWorkflowGraph(delivery);
   assert.equal(graphIssue(grouped.graph!), undefined);
-  assert.equal(grouped.graph!.nodes[0].kind, "legacy-delivery");
-  assert.deepEqual(grouped.graph!.nodes[0].steps, delivery.steps);
+  assert.equal(grouped.graph!.nodes[0].step.stage, "branch");
+  const byId = new Map(grouped.graph!.nodes.map(node => [node.id, node]));
+  assert.equal(byId.get("watch-1")!.failure, "retry-ci");
+  assert.equal(byId.get("retry-ci")!.next, "review-ci");
+  assert.equal(byId.get("review-ci")!.next, "fix-1");
+  assert.equal(byId.get("retry-ci")!.maxVisits, delivery.rounds);
+  assert.equal(byId.get("fix-1")!.next, "commit-1");
+  assert.deepEqual(grouped.graph!.nodes.filter(node => node.kind === "step" && node.id !== "review-ci").map(node => node.step), delivery.steps.filter(step => step.stage !== "fix").concat(delivery.steps.filter(step => step.stage === "fix")));
+  assert.deepEqual(byId.get("review-ci")!.step, delivery.steps.find(step => step.stage === "review"));
+  const oldGroup = { ...delivery, graph: { entry: "delivery-1", nodes: [{ id: "delivery-1", kind: "legacy-delivery" as const,
+    step: step("watch"), steps: structuredClone(delivery.steps), next: null }] } };
+  const expanded = migrateWorkflowGraph(oldGroup);
+  assert.equal(graphIssue(expanded.graph!), undefined);
+  assert.equal(expanded.graph!.nodes.find(node => node.id === "watch-1")!.failure, "retry-ci");
+  assert.deepEqual(oldGroup.graph.nodes[0].steps, delivery.steps, "Existing saved delivery settings stay intact.");
   assert.equal(migrateWorkflowGraph(template("empty", "blank", "Blank")).graph!.entry, null);
   const disabledFix = structuredClone(original);
   disabledFix.steps.find(node => node.stage === "fix")!.enabled = false;

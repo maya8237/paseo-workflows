@@ -37,11 +37,50 @@ export function graphIssue(graph: WorkflowGraph): string | undefined {
 }
 
 export function migrateWorkflowGraph(workflow: Workflow): Workflow {
-  if (workflow.graph) return workflow;
+  if (workflow.graph) {
+    const [node] = workflow.graph.nodes;
+    // Earlier editors saved Git Repair as one opaque node. Expand that
+    // unbranched shape, carrying its edited step settings into real nodes.
+    // Graphs with authored connections stay untouched.
+    if (workflow.kind !== "default" && workflow.graph.nodes.length === 1 && workflow.graph.entry === node.id &&
+      node.kind === "legacy-delivery" && !node.next && !node.failure && node.steps?.length) {
+      const expanded = migrateWorkflowGraph({ ...workflow, graph: undefined, steps: node.steps });
+      if (expanded.graph?.nodes.every(item => item.kind !== "legacy-delivery")) return expanded;
+    }
+    return workflow;
+  }
   const ordered = workflowNodes(workflow).ordered;
   const nodes: GraphNode[] = [];
   const make = (step: Step): GraphNode => ({ id: `${step.stage}-1`, kind: "step", step: structuredClone(step), next: null });
   const placeholder = (stage: Step["stage"]): Step => ({ stage, enabled: true, agentId: null, before: [], after: [], commands: [] });
+  // Git repair must be a real graph: Watch CI's failure edge enters a bounded
+  // retry, and a fix returns through Commit, Review, Push, and Watch CI.
+  // Keep incomplete older delivery definitions atomic so their semantics do
+  // not change when an optional stage is absent or disabled.
+  const repairStages = ["commit", "push", "watch", "fix"];
+  if (workflow.kind !== "default" && repairStages.every(stage => ordered.some(step => step.stage === stage && step.enabled))) {
+    const delivery = ordered.filter(step => step.stage !== "call" && step.stage !== "fix");
+    const columns = ["branch", "commit", "review", "push", "mergeRequest", "watch"];
+    for (const step of delivery) {
+      const node = make(step);
+      node.position = { x: 64 + columns.indexOf(step.stage) * 198, y: 110 };
+      nodes.push(node);
+    }
+    const call = ordered.find(step => step.stage === "call");
+    if (call) nodes.push({ ...make(call), position: { x: 64 + columns.length * 198, y: 110 } });
+    for (const [index, node] of nodes.entries()) node.next = nodes[index + 1]?.id ?? null;
+    const watch = nodes.find(node => node.step.stage === "watch")!;
+    const reviewer = ordered.find(step => step.stage === "review" && step.enabled);
+    const retry: GraphNode = { id: "retry-ci", kind: "retry", name: "CI repair limit", step: placeholder("check"),
+      next: reviewer ? "review-ci" : "fix-1", maxVisits: workflow.rounds, position: { x: watch.position!.x, y: 330 } };
+    const reviewFailure = reviewer && { ...make(reviewer), id: "review-ci", name: "Review failed CI",
+      next: "fix-1", position: { x: watch.position!.x - 396, y: 330 } };
+    const fix = { ...make(ordered.find(step => step.stage === "fix")!), name: "Fix failed CI",
+      next: "commit-1", position: { x: watch.position!.x - 198, y: 330 } };
+    watch.failure = retry.id;
+    nodes.push(retry, ...(reviewFailure ? [reviewFailure] : []), fix);
+    return { ...workflow, graph: { entry: nodes[0]?.id ?? null, nodes } };
+  }
   const local = workflow.kind === "default" ? ordered.filter(step => !["fix", "branch", "commit", "push", "mergeRequest", "watch", "call"].includes(step.stage)) : [];
   for (const step of local) {
     const node = make(step);

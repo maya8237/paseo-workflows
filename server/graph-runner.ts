@@ -20,8 +20,16 @@ export function initialGraphState(workflow: Workflow): GraphState {
 
 // Traversal and checkpoints use node IDs, never stage names or array order.
 export async function runGraph(entry: Workflow, catalog: Catalog, state: GraphState, h: GraphHooks) {
-  const workflows = new Map(catalog.workflows.map(workflow => [workflow.id, migrateWorkflowGraph(workflow)]));
-  workflows.set(entry.id, migrateWorkflowGraph(entry));
+  const prepared = (workflow: Workflow) => {
+    const migrated = migrateWorkflowGraph(workflow);
+    // A run paused inside the old grouped delivery node must finish on the
+    // topology it checkpointed, even though newly opened runs see real nodes.
+    const active = state.stack.find(frame => frame.workflowId === workflow.id);
+    return active?.nodeId && workflow.graph?.nodes.some(node => node.id === active.nodeId)
+      && !migrated.graph?.nodes.some(node => node.id === active.nodeId) ? workflow : migrated;
+  };
+  const workflows = new Map(catalog.workflows.map(workflow => [workflow.id, prepared(workflow)]));
+  workflows.set(entry.id, prepared(entry));
   while (state.stack.length) {
     try {
       h.signal.throwIfAborted();

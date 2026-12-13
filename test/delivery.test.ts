@@ -10,6 +10,7 @@ import type { PaseoAgentRunResult, PaseoAgentTimelineEvent, PaseoWorkspaceAgentC
 import { runInput, type DeliveryOptions } from "../shared/workflow";
 import { catalogIssue, template, workflowAvailable, workflowChain, workflowLaunchIssue, workflowLibrary, workflowNodes } from "../shared/builder";
 import { runDelivery } from "../server/delivery";
+import { GitHub } from "../server/github";
 import { git } from "../server/git";
 import { assessJobs } from "../server/gitlab";
 import { createRunHistory } from "../server/run-history";
@@ -194,6 +195,102 @@ test("the main workflow pushes before generic Git Repair detects GitHub and repa
   await runDelivery(cwd, "github", { ...options, commit: false, push: false, watch: false, repair: false }, hooks);
   assert.equal(requests, 1);
   assert.equal(updates.length, 2);
+});
+
+test("explicit Git delivery phases review once and expose CI diagnostics to the failure edge", async t => {
+  const { cwd, g, source } = await checkout(t, "git@github.com:team/phases.git");
+  t.mock.method(globalThis, "fetch", async (input: URL | string) => {
+    const path = new URL(input).pathname;
+    if (path === "/repos/team/phases") return Response.json({ default_branch: "main" });
+    if (path === "/repos/team/phases/pulls") return Response.json([]);
+    throw new Error(`Unexpected API request: ${path}`);
+  });
+  let failed = true;
+  t.mock.method(GitHub.prototype, "waitForChecks", async () => failed
+    ? [{ name: "build", url: "https://github.com/team/phases/actions/runs/1", diagnostics: async () => "compiler error in source.txt" }]
+    : []);
+  const seen: string[] = [];
+  const hooks = {
+    signal, log: () => {}, urls: () => {},
+    agent: async (kind: "review" | "fix", prompt: string) => { seen.push(`${kind}:${prompt.includes("CI repair") ? "CI" : "push"}`); return "APPROVE\nLooks good."; },
+  };
+  const phase = { ...options, commit: false, push: false, mergeRequest: false, watch: false, repair: false, review: false, branchFromDefault: false };
+  await runDelivery(cwd, "github", { ...phase, branchFromDefault: true }, hooks);
+  await runDelivery(cwd, "github", { ...phase, commit: true }, hooks);
+  const sha = await g("rev-parse", "HEAD");
+  const reviewed = await runDelivery(cwd, "github", { ...phase, review: true, reviewOnly: true }, hooks);
+  assert.match(reviewed.reviewResult ?? "", /^APPROVE/);
+  const pushed = await runDelivery(cwd, "github", { ...phase, push: true }, hooks);
+  assert.equal(pushed.pushed?.sha, sha);
+  assert.deepEqual(seen, ["review:push"], "Push must not hide a second review.");
+  await assert.rejects(runDelivery(cwd, "github", { ...phase, watch: true, captureFailures: true }, { ...hooks, pushed: pushed.pushed }),
+    /compiler error in source\.txt/);
+  const diagnosed = await runDelivery(cwd, "github", { ...phase, review: true, reviewOnly: true, reviewReason: "CI repair" }, hooks);
+  assert.match(diagnosed.reviewResult ?? "", /^APPROVE/);
+  assert.deepEqual(seen, ["review:push", "review:CI"]);
+  await writeFile(source, "repaired");
+  await runDelivery(cwd, "github", { ...phase, commit: true, commitMessage: "Fix build" }, hooks);
+  const repairSha = await g("rev-parse", "HEAD");
+  await runDelivery(cwd, "github", { ...phase, review: true, reviewOnly: true }, hooks);
+  const repairPush = await runDelivery(cwd, "github", { ...phase, push: true }, hooks);
+  assert.equal(repairPush.pushed?.sha, repairSha);
+  failed = false;
+  await runDelivery(cwd, "github", { ...phase, watch: true, captureFailures: true }, { ...hooks, pushed: repairPush.pushed });
+  assert.deepEqual(seen, ["review:push", "review:CI", "review:push"]);
+});
+
+test("Git Repair follows visible CI failure, review, fix, and retry graph nodes", async t => {
+  const { cwd, g, remote, source } = await checkout(t, "git@github.com:team/graph-repair.git");
+  t.mock.method(globalThis, "fetch", async (input: URL | string) => {
+    assert.equal(new URL(input).pathname, "/repos/team/graph-repair");
+    return Response.json({ default_branch: "main" });
+  });
+  let watches = 0;
+  t.mock.method(GitHub.prototype, "findRequest", async () => undefined);
+  t.mock.method(GitHub.prototype, "waitForChecks", async () => ++watches === 1
+    ? [{ name: "build", url: "https://github.com/team/graph-repair/actions/runs/1", diagnostics: async () => "compiler error in source.txt" }]
+    : []);
+  const repair = template("git", "repair", "Graph Repair");
+  repair.requirePushApproval = false;
+  repair.steps.find(step => step.stage === "mergeRequest")!.enabled = false;
+  const catalog = workflowLibrary.schema.parse({ workflows: [repair] });
+  catalog.agents.forEach(agent => { agent.provider = "codex/test"; });
+  const prompts: { title: string; prompt: string }[] = [];
+  let agentId = 0;
+  const context = { paseo: {
+    providers: { listModels: async () => ({ models: [{ id: "test", provider: "codex", label: "Test", isDefault: true }] }) },
+    workspaces: { create: async ({ source: workspace }: { source: { path: string } }) => ({ directory: workspace.path,
+      agents: { create: async ({ title }: { title: string }) => ({ id: `agent-${++agentId}`, archive: async () => {},
+        timeline: { subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }) },
+        run: async (prompt: string) => {
+          prompts.push({ title, prompt });
+          if (title.includes("Fix failed CI")) {
+            assert.match(prompt, /compiler error in source\.txt/);
+            assert.match(prompt, /review-ci: APPROVE/);
+            await writeFile(source, "repaired");
+            return { status: "idle", lastMessage: "Fixed build", final: null, error: null };
+          }
+          return { status: "idle", lastMessage: "APPROVE\nLooks good.", final: null, error: null };
+        },
+      }) },
+    }) },
+  } } as unknown as PluginHandlerContext;
+  const runs = createWorkflowRuns(createRunHistory(join(cwd, "..")));
+  t.after(runs.dispose);
+  const input = runInput.parse({ workflowId: repair.id, objective: "", target: { kind: "directory", path: cwd },
+    checkoutMode: "current", remote: "origin", jobs: ["build"], waitMinutes: 1 });
+  const started = await runs.start(input, catalog, context, { github: true, gitlab: false });
+  let result;
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    result = (await runs.read(started.id)).selected;
+    if (result?.finishedAt) break;
+    await pause(10);
+  }
+  assert.equal(result?.phase, "succeeded", result?.messages.join("\n"));
+  assert.equal(watches, 2);
+  assert.deepEqual(result?.agents.map(agent => agent.nodeId), ["review-1", "review-ci", "fix-1", "review-1"]);
+  assert.equal(await g("show", "HEAD:source.txt"), "repaired");
+  assert.equal(await git(remote, signal, "rev-parse", `refs/heads/${await g("branch", "--show-current")}`), await g("rev-parse", "HEAD"));
 });
 
 test("a push approval gate holds the commit locally until explicit approval", async t => {

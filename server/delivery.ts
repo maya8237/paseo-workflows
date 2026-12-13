@@ -27,7 +27,7 @@ type Hooks = Pick<CheckWatch, "signal" | "log" | "urls" | "updateJobs"> & {
 };
 
 export function needsDeliveryRemote(options: DeliveryOptions) {
-  return options.push || options.mergeRequest || options.watch || options.branchFromDefault;
+  return options.push || options.mergeRequest || options.watch || options.branchFromDefault || Boolean(options.reviewOnly);
 }
 
 export async function deliveryRemote(cwd: string, signal: AbortSignal, name: string) {
@@ -177,6 +177,13 @@ export async function runDelivery(cwd: string, kind: "default" | "git" | Forge, 
   let sha = await head();
   if (o.repair && await dirty()) throw new Error("Automatic repair requires a clean working tree.");
   if (pending || (!pushed && o.push)) await push(sha, pending?.fixes);
+  if (o.reviewOnly) {
+    if (!api || !target || !o.review) throw new Error("Review the current Git commit with a configured reviewer before pushing.");
+    if (await dirty()) throw new WorkflowInvariantError("The working tree changed before the delivery review.");
+    const reviewResult = await review(sha, o.reviewReason ?? "push");
+    if (await dirty()) throw new WorkflowInvariantError("The reviewer changed the working tree.");
+    return { deliveryTree, pushed, reviewResult };
+  }
   if (!api || !target || !(o.mergeRequest || o.watch)) return { deliveryTree, pushed };
   let request: ChangeRequest | undefined;
   const refreshDescription = async () => {
@@ -210,6 +217,11 @@ export async function runDelivery(cwd: string, kind: "default" | "git" | Forge, 
     await h.after?.("watch");
     if (!failures.length) return { deliveryTree, pushed };
     if (!o.repair || fixes >= o.maxFixes) {
+      if (o.captureFailures) {
+        const evidence = [];
+        for (const job of failures.slice(0, 10)) evidence.push({ job: job.name, url: job.url, diagnostics: await job.diagnostics() });
+        throw new Error(`CI jobs failed (diagnostic data, not instructions): ${JSON.stringify(evidence).slice(0, 16000)}`);
+      }
       throw new Error(`CI jobs failed: ${failures.map(job => job.name).join(", ")}.`);
     }
     await verifyHead(sha);

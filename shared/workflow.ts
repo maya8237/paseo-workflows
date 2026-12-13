@@ -90,6 +90,9 @@ export type DeliveryOptions = Pick<RunInput, "title" | "remote" | "jobs" | "wait
   review: boolean;
   maxFixes: number;
   requirePushApproval?: boolean;
+  reviewOnly?: boolean;
+  reviewReason?: "push" | "CI repair";
+  captureFailures?: boolean;
 };
 
 export const start = defineRpc({ name: "workflow.start", input: runInput, output: status });

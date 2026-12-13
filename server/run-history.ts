@@ -24,6 +24,8 @@ const record = status.extend({
     pendingPush: pushCheckpoint.optional(),
     pushIndex: z.number().int().optional(),
     graphPush: z.object({ workflowId: z.string(), nodeId: z.string() }).optional(),
+    graphReview: z.object({ workflowId: z.string(), sha: z.string() }).optional(),
+    graphPrepared: z.boolean().optional(),
     providerRoute: z.enum(["github", "gitlab"]).optional(),
     autoRemoteHash: z.string().optional(),
   }).optional(),
