@@ -165,6 +165,7 @@ async function sample(t: TestContext, scenario: "success" | "empty" | "invalid" 
   cleanup.dispose = contribute({
     registerSettings: ({ id }: { id: string }) => ({ read: async () => ({ status: "ready", revision: "sample-revision",
       values: id === "workflow-library" ? catalog : id === "agent-tools" ? { enabled: false }
+        : id === "worktrees" ? { globalDirectory: "", projects: [] }
         : { github: false, gitlab: service === "gitlab", jira: { enabled: service === "jira", host: "https://sample.atlassian.net" } } }) }),
     handle: (contract: { name: string }, handler: (input: unknown, context: unknown) => unknown) => registered.set(contract.name, handler),
     addHook: (_event: string, handler: typeof openAgent) => { openAgent = handler; },

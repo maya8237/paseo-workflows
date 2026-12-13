@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Linking, Pressable, Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { approvePush, isActiveRun, isPausedRun, read, resume, start, stop, type RunFeed, type RunInput, type RunSummary, type Status } from "../shared/workflow";
+import { approvePush, isActiveRun, isPausedRun, read, requestVerdict, resume, start, stop, type RunFeed, type RunInput, type RunSummary, type Status } from "../shared/workflow";
 import { AgentChats } from "./run-agents";
 import { elapsedTime, RunActivity, RunJobs } from "./run-activity";
 import { Action, Section } from "./controls";
@@ -11,6 +11,7 @@ import { useWorkflowTheme } from "./theme";
 const phases = {
   running: { label: "Running", icon: "Loader" },
   approval: { label: "Needs approval", icon: "ShieldCheck" },
+  agent_input: { label: "Needs reply", icon: "MessageSquare" },
   agent_stopped: { label: "Agent stopped", icon: "CirclePause" },
   agent_failed: { label: "Agent failed", icon: "CircleAlert" },
   stopping: { label: "Stopping", icon: "CirclePause" },
@@ -74,10 +75,12 @@ export function Runs({ runId, choose, openAgent, newRun, rerun, wide }: {
   const resumeRun = useRpc(resume);
   const startRun = useRpc(start);
   const approve = useRpc(approvePush);
+  const requestReview = useRpc(requestVerdict);
   const [feed, setFeed] = useState<RunFeed | null>(null);
   const [error, setError] = useState("");
   const [stopping, setStopping] = useState(false);
   const [rerunning, setRerunning] = useState(false);
+  const [verdictRequested, setVerdictRequested] = useState(false);
   const [refreshKey, refresh] = useState(0);
   useEffect(() => {
     let disposed = false;
@@ -101,6 +104,7 @@ export function Runs({ runId, choose, openAgent, newRun, rerun, wide }: {
   }, [readRuns, runId, refreshKey, choose]);
 
   const run = feed?.selected;
+  useEffect(() => { if (run?.phase !== "agent_input") setVerdictRequested(false); }, [run?.id, run?.phase]);
   const updateSelected = async (action: "stop" | "resume") => {
     if (!run || stopping) return;
     setStopping(true);
@@ -177,6 +181,11 @@ export function Runs({ runId, choose, openAgent, newRun, rerun, wide }: {
               onPress={() => void updateSelected("stop")} />}
             {run.phase === "approval" && <Action label="Approve push" icon="ShieldCheck" primary disabled={stopping}
               onPress={() => void approveSelected()} />}
+            {run.phase === "agent_input" && <Action label={verdictRequested ? "Verdict requested…" : "Request verdict"}
+              icon="MessageSquare" primary disabled={stopping || verdictRequested}
+              onPress={() => { setStopping(true); setVerdictRequested(true); void requestReview({ runId: run.id })
+                .then(() => refresh(key => key + 1), problem => { setVerdictRequested(false); setError(String(problem)); })
+                .finally(() => setStopping(false)); }} />}
             {run.phase === "cancelled" && run.canResume && <Action label="Resume run" icon="Play" primary disabled={stopping}
               onPress={() => void updateSelected("resume")} />}
           </View>

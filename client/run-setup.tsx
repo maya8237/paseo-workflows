@@ -9,12 +9,13 @@ import { schedulesSave, type Schedule } from "../shared/schedules";
 import { ScheduleTiming, defaultCadence, cadenceIssue } from "./schedule-timing";
 import { WorkflowInputs } from "./workflow-inputs";
 import { AgentOverrides } from "./run-agents";
-import { Action, Field, Section } from "./controls";
+import { Action, Field, Section, Toggle } from "./controls";
 import { useIntegrationCredentials } from "./integrations";
 import { ProjectChoices, useSelectedProject } from "./projects";
 import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
+import { worktreeSettings } from "../shared/worktrees";
 
 export type WorkspaceTarget = { id: string; projectId: string; directory: string; name: string };
 
@@ -30,9 +31,11 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
   const [cadence, setCadence] = useState(initialSchedule?.cadence ?? defaultCadence());
   const [scheduleName, setScheduleName] = useState(initialSchedule?.name ?? "");
   const integrations = useSettings(integrationSettings);
+  const folders = useSettings(worktreeSettings);
   const { credentials } = useIntegrationCredentials();
   const [targetKind, setTargetKind] = useState<RunInput["target"]["kind"]>(initialSchedule?.target.kind ?? initialInput?.target.kind ?? (workspace ? "workspace" : "project"));
   const [checkoutMode, setCheckoutMode] = useState<RunInput["checkoutMode"]>(initialSchedule?.checkoutMode ?? initialInput?.checkoutMode ?? "worktree");
+  const [automatic, setAutomatic] = useState(initialSchedule?.automatic ?? initialInput?.automatic ?? false);
   const [projectId, setProjectId] = useState(initialSchedule?.target.kind === "project" ? initialSchedule.target.projectId : initialInput?.target.kind === "project" ? initialInput.target.projectId : "");
   const [workspaceTargetId] = useState(initialInput?.target.kind === "workspace" ? initialInput.target.workspaceId : workspace?.id);
   const [directory, setDirectory] = useState(initialSchedule?.target.kind === "directory" ? initialSchedule.target.path : initialInput?.target.kind === "directory" ? initialInput.target.path : "");
@@ -49,6 +52,9 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
   const projectDirectory = project?.rootPath;
   const plainProject = targetKind === "project" && project && project.kind !== "git";
   const activeProject = targetKind === "workspace" ? workspace?.projectId : targetKind === "project" ? projectId : undefined;
+  const worktreeFolder = folders.status === "ready"
+    ? folders.values.projects.find(item => item.projectId === activeProject)?.directory || folders.values.globalDirectory
+    : "";
   const available = catalog.workflows.filter(item => workflowAvailable(item, activeProject)
     && integrationDefaultVisible(item, integrations.status === "ready" ? integrations.values : undefined, credentials));
   const hiddenCount = available.filter(item => item.hidden).length;
@@ -105,7 +111,7 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
     setError("");
     try {
       const parsed = runInput.safeParse({
-        target, checkoutMode, workflowId: workflow.id, objective: input.objective, title: input.title, remote: input.remote,
+        target, checkoutMode, automatic, workflowId: workflow.id, objective: input.objective, title: input.title, remote: input.remote,
         jobs: [...new Set(input.jobs.split("\n").map(job => job.trim()).filter(Boolean))],
         waitMinutes: Number(input.wait), agentOverrides: runOverrides, parameters,
       });
@@ -134,6 +140,8 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
         {!initialSchedule && <Action label="Run now" icon="Play" active={timing === "now"} onPress={() => setTiming("now")} />}
         <Action label="Schedule" icon="CalendarClock" active={timing === "schedule"} onPress={() => setTiming("schedule")} />
       </View>
+      <Toggle label="Automatic mode · no questions or push approvals" value={automatic} edit={setAutomatic} />
+      {automatic && <Text style={styles.muted}>Agents make reasonable choices, retry missing review verdicts, and continue without waiting for you. Blocked tools may still stop the run.</Text>}
     </Section>
     <Section title="Run location">
       <View style={styles.row}>
@@ -157,6 +165,7 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
         <Text style={styles.muted}>{checkoutMode === "worktree"
           ? "Starts from the selected checkout’s current commit. Uncommitted files stay in the original checkout."
           : "Runs in the selected folder. Use this to work on an existing PR or MR branch."}</Text>
+        {checkoutMode === "worktree" && <Text style={styles.muted} selectable>Worktree folder: {worktreeFolder || "Paseo plugin data directory"}. Change it in Plugin Settings → Paseo Workflows → Worktree folders.</Text>}
         {targetKind === "directory" && <Text style={styles.muted}>Folders without Git run in place and require Git delivery steps to be off.</Text>}
       </>}
     </Section>

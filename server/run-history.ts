@@ -48,7 +48,7 @@ export function createRunHistory(home = process.env.PASEO_HOME || join(homedir()
         return entries.map(entry => isActiveRun(entry) ? {
           ...entry, phase: "cancelled" as const, finishedAt: interruptedAt, step: undefined,
           approvalGateId: undefined, approvalCommit: undefined, approvalBranch: undefined,
-          agents: entry.agents.map(agent => agent.phase === "running" || agent.phase === "permission"
+          agents: entry.agents.map(agent => agent.phase === "running" || agent.phase === "permission" || agent.phase === "input"
             ? { ...agent, phase: "stopped" as const } : agent),
           canResume: Boolean(entry.continuation),
           messages: [...entry.messages.slice(-99), "The plugin stopped before this run finished."],

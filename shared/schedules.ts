@@ -25,6 +25,7 @@ export const scheduleDraft = z.object({
   title: runInput.shape.title.optional(), remote: runInput.shape.remote.optional(),
   jobs: runInput.shape.jobs.optional(), waitMinutes: runInput.shape.waitMinutes.optional(),
   agentOverrides: runInput.shape.agentOverrides,
+  automatic: runInput.shape.automatic,
   checkoutMode: z.enum(["worktree", "current"]).default("worktree"), cadence,
 });
 const schedule = scheduleDraft.extend({

@@ -13,7 +13,7 @@ const target = z.discriminatedUnion("kind", [
 const checkoutMode = z.enum(["worktree", "current"]);
 const runAgent = z.object({
   id: z.string(), name: z.string(), workflowId: z.string(), step: z.string(), nodeId: z.string().optional(),
-  phase: z.enum(["running", "permission", "finished", "failed", "stopped"]),
+  phase: z.enum(["running", "permission", "input", "finished", "failed", "stopped"]),
   detail: z.string().optional(),
 });
 export type RunAgent = z.infer<typeof runAgent>;
@@ -40,13 +40,14 @@ const summary = z.object({
   id: z.uuid(), workflowId: z.string(), workflowName: z.string(), title: z.string(),
   target: z.object({ kind: z.enum(["project", "directory", "workspace"]), label: z.string(), directory: z.string() }),
   startedAt: z.number(), finishedAt: z.number().optional(),
-  phase: z.enum(["running", "approval", "agent_stopped", "agent_failed", "stopping", "succeeded", "failed", "cancelled"]),
+  phase: z.enum(["running", "approval", "agent_input", "agent_stopped", "agent_failed", "stopping", "succeeded", "failed", "cancelled"]),
   step: z.string().optional(),
 });
 export type RunSummary = z.infer<typeof summary>;
 export const runInput = z.object({
   target,
   checkoutMode: checkoutMode.default("worktree"),
+  automatic: z.boolean().optional(),
   workflowId: z.string().min(1).max(80),
   parameters: inputValues.optional(),
   objective: z.string().trim().max(16000),
@@ -57,7 +58,7 @@ export const runInput = z.object({
   agentOverrides: z.array(agentConfig).max(100).optional(),
 });
 export type RunInput = z.infer<typeof runInput>;
-export const isPausedRun = (run: Pick<RunSummary, "phase">) => run.phase === "agent_stopped" || run.phase === "agent_failed";
+export const isPausedRun = (run: Pick<RunSummary, "phase">) => run.phase === "agent_input" || run.phase === "agent_stopped" || run.phase === "agent_failed";
 export const isActiveRun = (run: Pick<RunSummary, "phase">) => run.phase === "running" || run.phase === "approval" || run.phase === "stopping" || isPausedRun(run);
 export const status = summary.extend({
   rerunInput: runInput.optional(),
@@ -110,3 +111,4 @@ export type RunFeed = z.output<typeof read.output>;
 export const stop = defineRpc({ name: "workflow.stop", input: z.object({ runId: z.uuid() }), output: status });
 export const resume = defineRpc({ name: "workflow.resume", input: stop.input, output: status });
 export const approvePush = defineRpc({ name: "workflow.approve-push", input: stop.input.extend({ gateId: z.uuid() }), output: status });
+export const requestVerdict = defineRpc({ name: "workflow.request-verdict", input: stop.input, output: status });

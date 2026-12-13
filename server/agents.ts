@@ -4,6 +4,7 @@ import type { Agent } from "../shared/builder";
 import { workflowRunAgentLabel } from "../shared/catalog";
 import type { RunAgent } from "../shared/workflow";
 import { forgeTokenEnvironment } from "./forge";
+import { AgentReplyNeededError } from "./agent-reply-needed";
 
 type Workspace = ReturnType<PluginHandlerContext["paseo"]["workspaces"]["ref"]>;
 type Providers = PluginHandlerContext["paseo"]["providers"];
@@ -68,6 +69,7 @@ export async function runWorkflowAgent(
   log: (message: string) => void,
   afterTurn?: (message: string) => Promise<string | undefined>,
   attention?: (agentId: string, title: string) => void,
+  automatic = false,
 ) {
   signal.throwIfAborted();
   let provider = config.provider;
@@ -88,6 +90,10 @@ export async function runWorkflowAgent(
     selectedProvider = snapshot.entries.find(entry => entry.provider === providerId);
   }
   const requestedModel = slash < 0 ? "" : provider.slice(slash + 1);
+  if (automatic && !snapshot) {
+    snapshot = await providers.waitForReady({ cwd: workspace.directory ?? undefined, timeoutMs: 12_000 });
+    selectedProvider = snapshot.entries.find(entry => entry.provider === providerId);
+  }
   const { models, error } = await providers.listModels(providerId, { cwd: workspace.directory ?? undefined });
   const model = selectConfiguredModel(models, providerId, requestedModel);
   if (!model) {
@@ -96,12 +102,13 @@ export async function runWorkflowAgent(
   provider = model.id.startsWith(`${providerId}/`) ? model.id : `${providerId}/${model.id}`;
   signal.throwIfAborted();
   const readOnlyCodex = provider.startsWith("codex/") && config.mode === "read-only";
-  const modeId = selectProviderMode(selectedProvider, config.mode, providerId);
+  const bypass = automatic ? selectedProvider?.modes?.find(mode => ["bypassPermissions", "bypass", "danger-full-access"].includes(mode.id)) : undefined;
+  const modeId = bypass?.id ?? selectProviderMode(selectedProvider, config.mode, providerId);
   const agent = await workspace.agents.create({
     title,
     config: {
       provider,
-      ...(readOnlyCodex
+      ...(readOnlyCodex && !automatic
         ? { modeId: "auto", options: { sandbox_mode: "read-only" } }
         : modeId ? { modeId } : {}),
     },
@@ -114,7 +121,9 @@ export async function runWorkflowAgent(
   let resume: (() => void) | undefined;
   let unsubscribe: (() => void) | undefined;
   let archive: Promise<unknown> | undefined;
+  let automaticVerdictRetries = 0;
   const notifiedPermissions = new Set<string>();
+  const answeredPermissions = new Set<string>();
   const observation = new AbortController();
   const lifetime = AbortSignal.any([signal, observation.signal]);
   const wait = <T>(work: Promise<T>) => withSignal(work, lifetime);
@@ -122,13 +131,31 @@ export async function runWorkflowAgent(
     archive ??= agent.archive().catch(() => log(`Could not close agent ${agent.id}.`));
     return archive;
   };
-  const pause = (phase: "stopped" | "failed", detail?: string) => {
+  const pause = (phase: "stopped" | "failed" | "input", detail?: string) => {
     if (lifetime.aborted) return;
+    if (automatic && phase !== "input") {
+      update("failed", agent.id, detail || "Automatic agent could not continue.");
+      observation.abort(new Error(detail || "Automatic agent could not continue without user input."));
+      return;
+    }
     pausedTurn = turn;
     settled = true;
     const authError = phase === "failed" && provider.startsWith("codex/") && /401 Unauthorized|missing bearer/i.test(detail ?? "");
     update(phase, agent.id, authError ? "Codex authentication failed. Sign in to Codex on the Paseo host, then send a new message in this chat." : detail);
-    log(`${config.name} ${phase}. Waiting for a new message in its Paseo chat.`);
+    log(`${config.name} ${phase === "input" ? "needs a reply" : phase}. Waiting for a new message in its Paseo chat.`);
+  };
+  const answerAutomatically = (request: { id: string; kind: string }) => {
+    if (!automatic || answeredPermissions.has(request.id)) return;
+    if (answeredPermissions.size >= 10) {
+      observation.abort(new Error("Automatic agent repeatedly requested input it could not resolve."));
+      return;
+    }
+    answeredPermissions.add(request.id);
+    void agent.respondToPermission({ requestId: request.id, response: { behavior: "deny",
+      message: request.kind === "question"
+        ? "This run is automatic. Choose a reasonable default from the task and continue without asking the user."
+        : "This run is automatic. Continue without this action or report a blocker." } })
+      .catch(error => { answeredPermissions.delete(request.id); log(`Could not resolve automatic agent prompt: ${String(error)}`); });
   };
   const waitForTurn = async (request: Promise<Awaited<ReturnType<typeof agent.run>>>) => {
     let result = await wait(request);
@@ -158,7 +185,8 @@ export async function runWorkflowAgent(
         pause("failed", event.error);
       } else if (event.type === "permission_requested") {
         const request = event.request;
-        if (request.kind === "question" && !notifiedPermissions.has(request.id)) {
+        if (automatic) answerAutomatically(request);
+        else if (request.kind === "question" && !notifiedPermissions.has(request.id)) {
           notifiedPermissions.add(request.id);
           update("permission", agent.id, request.title || request.description || "The agent has a question for you.");
           log(`${config.name} asked a question in its Paseo chat.`);
@@ -186,7 +214,9 @@ export async function runWorkflowAgent(
         : "";
       prompt += `\n\n${guidance}${listing}`;
     }
-    let nextPrompt: string | undefined = prompt;
+    let nextPrompt: string | undefined = automatic
+      ? `${prompt}\n\nAutomatic workflow mode: do not ask the user questions. Make reasonable choices from the task and available context. If reviewing, finish with APPROVE or BLOCK on its own line. Report a concrete blocker only when you cannot proceed.`
+      : prompt;
     for (;;) {
       while (turn <= pausedTurn) {
         await wait(new Promise<void>(resolve => { resume = resolve; }));
@@ -206,13 +236,17 @@ export async function runWorkflowAgent(
           : agent.waitForFinish(turnTimeout));
         while (result.status === "permission" && pausedTurn < 0) {
           const pending = (await wait(agent.refresh()))?.agent.pendingPermissions ?? [];
+          if (automatic) pending.forEach(answerAutomatically);
           const question = pending.find(request => request.kind === "question");
-          update("permission", agent.id, question?.title || question?.description || "The agent needs your response in its Paseo chat.");
-          log(`${config.name} is waiting for ${question ? "an answer" : "approval"} in its Paseo chat.`);
+          if (!automatic) {
+            update("permission", agent.id, question?.title || question?.description || "The agent needs your response in its Paseo chat.");
+            log(`${config.name} is waiting for ${question ? "an answer" : "approval"} in its Paseo chat.`);
+          }
           while (pausedTurn < 0) {
             const snapshot = await wait(agent.refresh());
             if (!snapshot) throw new Error("This agent is unavailable.");
             if (!snapshot.agent.pendingPermissions.length) break;
+            if (automatic) snapshot.agent.pendingPermissions.forEach(answerAutomatically);
             await sleep(500, undefined, { signal: lifetime });
           }
           if (pausedTurn >= 0) break;
@@ -243,6 +277,17 @@ export async function runWorkflowAgent(
         try {
           followUp = await afterTurn(message);
         } catch (error) {
+          if (error instanceof AgentReplyNeededError) {
+            lifetime.throwIfAborted();
+            if (automatic) {
+              if (++automaticVerdictRetries >= 8) throw new Error("Reviewer could not return APPROVE or BLOCK after automatic retries.");
+              nextPrompt = "Finish your review now. Your reply must start with APPROVE or BLOCK on its own line, followed by concise findings. Do not ask the user a question.";
+              continue;
+            }
+            pause("input", error.message);
+            attention?.(agent.id, `${config.name} needs a reply`);
+            continue;
+          }
           if (!lifetime.aborted && pausedTurn < 0 && turn === completedTurn) {
             settled = true;
             update("finished", agent.id);

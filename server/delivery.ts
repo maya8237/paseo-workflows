@@ -8,6 +8,7 @@ import { GitHub } from "./github";
 import { remoteProject, type ChangeRequest, type CheckWatch } from "./forge";
 import { git } from "./git";
 import { summarizePushedChanges } from "./change-description";
+import { AgentReplyNeededError } from "./agent-reply-needed";
 
 export type PushedCommit = { branch: string; sha: string; remoteHash: string; fixes?: number; requiredJobs?: string[] };
 
@@ -136,7 +137,7 @@ export async function runDelivery(cwd: string, kind: "default" | "git" | Forge, 
       + "Start your final message with APPROVE or BLOCK on its own line, followed by findings. "
       + `Review purpose: ${reason}.`, async message => {
         if (/^(APPROVE|BLOCK)(?:\r?\n|$)/.test(message.trim())) return;
-        if (++missingVerdicts >= 3) throw new Error("The reviewer did not return an APPROVE or BLOCK verdict after three replies.");
+        if (++missingVerdicts >= 3) throw new AgentReplyNeededError("Reviewer needs an APPROVE or BLOCK verdict. Send a message in its Paseo chat to continue.");
         return "Please finish the review. Start your reply with APPROVE or BLOCK on its own line, followed by findings. Do not edit files.";
       });
     await verifyHead(sha);

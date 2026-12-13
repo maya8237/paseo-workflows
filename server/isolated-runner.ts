@@ -6,6 +6,7 @@ import { workflowNodes, type Stage, type Workflow } from "../shared/builder";
 import { type FetchedReference } from "../shared/workflow";
 import { gitWithEnv } from "./git";
 import { parseFetchedReference } from "./fetched-reference";
+import { AgentReplyNeededError } from "./agent-reply-needed";
 
 type DefaultHooks = {
   signal: AbortSignal;
@@ -92,7 +93,7 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
             + "Look for correctness issues and missing checks. "
             + "Start your final reply with APPROVE or BLOCK on its own line, followed by findings.", async message => {
               if (/^(APPROVE|BLOCK)(?:\r?\n|$)/.test(message.trim())) return;
-              if (++missingVerdicts >= 3) throw new Error("The reviewer did not return an APPROVE or BLOCK verdict after three replies.");
+              if (++missingVerdicts >= 3) throw new AgentReplyNeededError("Reviewer needs an APPROVE or BLOCK verdict. Send a message in its Paseo chat to continue.");
               return "Please finish the review. Start your reply with APPROVE or BLOCK on its own line, followed by findings. Do not edit files.";
             })).trim();
           if (await tree() !== before) throw new WorkflowInvariantError("The reviewer changed the checkout.");

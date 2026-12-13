@@ -8,7 +8,7 @@ import { Action, Section } from "./controls";
 import { useWorkflowTheme } from "./theme";
 
 const phases: Record<RunAgent["phase"], string> = {
-  running: "Running", permission: "Needs response", finished: "Finished", failed: "Failed", stopped: "Stopped",
+  running: "Running", permission: "Needs response", input: "Needs reply", finished: "Finished", failed: "Failed", stopped: "Stopped",
 };
 
 const activeAgent = (agent: RunAgent) => agent.phase === "running" || agent.phase === "permission";
@@ -19,7 +19,7 @@ export function AgentChats({ agents, waitingForAgent, open }: {
   const { colors, styles } = useWorkflowTheme();
   const [showFinished, setShowFinished] = useState(false);
   const recent = [...agents].reverse();
-  const paused = waitingForAgent ? recent.find(agent => agent.phase === "stopped" || agent.phase === "failed") : undefined;
+  const paused = waitingForAgent ? recent.find(agent => agent.phase === "stopped" || agent.phase === "failed" || agent.phase === "input") : undefined;
   const active = recent.filter(activeAgent);
   const finished = recent.filter(agent => !activeAgent(agent) && agent !== paused);
   const card = (agent: RunAgent) => <View key={agent.id} style={[styles.row, {

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, realpath, rm, rmdir, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, rmdir, stat } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { PluginHandlerContext, PluginNotifications } from "@getpaseo/plugin/server";
 import { callTargetId, stageLabel, workflowAgents, workflowAvailable, workflowChain, workflowLaunchIssue, workflowNodes, type Catalog, type GraphNode, type Step, type Workflow } from "../shared/builder";
 import { defaultIntegrations, integrationIssue, type Forge, type Integrations } from "../shared/integrations";
@@ -18,6 +18,7 @@ import { git, repositoryRoot } from "./git";
 import { runWorkflowAgent } from "./agents";
 import { WorkflowInvariantError } from "./invariant-error";
 import { createRunHistory, retainedRuns, type StoredRun } from "./run-history";
+import type { WorktreeSettings } from "../shared/worktrees";
 
 function mapWorkflowSteps(workflow: Workflow, change: (step: Step) => Step): Workflow {
   return { ...workflow, steps: workflow.steps.map(change), ...(workflow.graph ? { graph: { ...workflow.graph,
@@ -60,10 +61,12 @@ async function resolveTarget(input: RunInput["target"], paseo: Paseo) {
   return { target: { kind: input.kind, label, directory }, projectId, workspace };
 }
 
-export function createWorkflowRuns(history = createRunHistory(), notifications?: PluginNotifications) {
+export function createWorkflowRuns(history = createRunHistory(), notifications?: PluginNotifications,
+  readWorktreeSettings?: () => Promise<WorktreeSettings>) {
   const runs = new Map<string, StoredRun>();
   const controllers = new Map<string, AbortController>();
   const approvals = new Map<string, { gateId: string; resolve: () => void }>();
+  const verdictRequests = new Set<string>();
   const stepExecutions = new AbortController();
   const tasks = new Set<Promise<void>>();
   const checkouts = new Set<string>();
@@ -150,6 +153,11 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
     if (!workflowAvailable(workflow, projectId)) throw new Error("This workflow is available only in its Paseo project.");
     catalog = catalogForProject(catalog, projectId);
     workflow = catalog.workflows.find(entry => entry.id === input.workflowId)!;
+    const worktreeSettings = readWorktreeSettings && !previous && input.checkoutMode === "worktree"
+      ? await readWorktreeSettings() : undefined;
+    const worktreeFolder = worktreeSettings?.projects.find(item => item.projectId === projectId)?.directory
+      || worktreeSettings?.globalDirectory
+      || (worktreeSettings ? join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "plugin-data", "paseo-workflows", "worktrees") : tmpdir());
     const controller = new AbortController();
     const { signal } = controller;
     const gitRoot = await repositoryRoot(destination.directory, signal);
@@ -273,7 +281,7 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
         title: input.title || title, commitMessage: title.slice(0, 100),
         commit: on("commit"), push: on("push"), mergeRequest: on("mergeRequest"),
         updateDescription: item.updateDescription,
-        requirePushApproval: item.requirePushApproval ?? false,
+        requirePushApproval: Boolean(item.requirePushApproval && !input.automatic),
         branchFromDefault: on("branch") || publishFromCurrent,
         watch: on("watch"),
         repair: item.kind !== "default" && on("fix"), review: on("review"),
@@ -362,7 +370,23 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
           log("Resumed in the original checkout.");
           event("milestone", "Resumed in the original checkout");
         } else if (mode === "worktree") {
-          const parent = await mkdtemp(join(tmpdir(), "paseo-workflow-"));
+          if (!isAbsolute(worktreeFolder)) throw new Error("Worktree folder must be an absolute path on the Paseo host.");
+          await mkdir(worktreeFolder, { recursive: true, mode: 0o700 });
+          const folder = await realpath(worktreeFolder);
+          const inside = relative(root, folder);
+          if (!inside) throw new Error("Choose a worktree folder inside a subdirectory, not the repository root itself.");
+          if (inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside)) {
+            // A project-local .worktrees folder must not appear as untracked source.
+            const excludePath = await git(root, signal, "rev-parse", "--git-path", "info/exclude");
+            const exclude = resolve(root, excludePath);
+            const entry = `/${inside.split(sep).join("/")}/`;
+            const previous = await readFile(exclude, "utf8").catch(() => "");
+            if (!previous.split(/\r?\n/).includes(entry)) {
+              await mkdir(dirname(exclude), { recursive: true });
+              await appendFile(exclude, `${previous && !previous.endsWith("\n") ? "\n" : ""}${entry}\n`);
+            }
+          }
+          const parent = await mkdtemp(join(folder, "paseo-workflow-"));
           const checkout = join(parent, "checkout");
           const branch = `paseo/${workflow.kind}-${randomUUID().slice(0, 12)}`;
           try {
@@ -427,9 +451,10 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
               const state = { phase, detail: detail?.slice(0, 600) };
               if (existing) Object.assign(existing, state);
               else run.agents.push({ id: agentId, workflowId: current.id, nodeId: graphNode?.id, name: config.name, step, ...state });
+              if (phase === "running") verdictRequests.delete(run.id);
               if (signal.aborted) return;
-              if (phase === "stopped" || phase === "failed") {
-                const next = phase === "stopped" ? "agent_stopped" : "agent_failed";
+              if (phase === "stopped" || phase === "failed" || phase === "input") {
+                const next = phase === "stopped" ? "agent_stopped" : phase === "input" ? "agent_input" : "agent_failed";
                 if (run.phase !== next) event("milestone", `${config.name} ${phase}`, current.name);
                 run.phase = next;
               } else if (isPausedRun(run)) {
@@ -440,7 +465,7 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
               void notifications?.send({ title, body: `${current.name} is waiting for your answer.`,
                 key: `workflow-question-${agentId}`, open: { type: "agent", agentId } })
                 .catch(() => log(`Could not notify about ${config.name}'s question.`));
-            });
+            }, Boolean(input.automatic));
             if (graphNode && continuation.graph) continuation.graph.context = `${continuation.graph.context}\n${current.name}/${graphNode.id}: ${result.slice(0, 16000)}`.slice(-64000);
             return result;
           }, message => event("milestone", message, current.name));
@@ -544,7 +569,7 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
                     remote: input.remote, jobs: input.jobs, waitMinutes: input.waitMinutes, title: input.title || title, commitMessage: title.slice(0, 100),
                     commit: enabled("commit"), push: enabled("push"), mergeRequest: enabled("mergeRequest"), watch: enabled("watch"),
                     branchFromDefault: enabled("branch") || (workflow.kind === "default" && input.checkoutMode === "current" && enabled("commit") && enabled("push")), review: enabled("review"), repair: enabled("fix") && workflow.kind !== "default",
-                    maxFixes: workflow.rounds, requirePushApproval: workflow.requirePushApproval ?? false, updateDescription: workflow.updateDescription,
+                    maxFixes: workflow.rounds, requirePushApproval: Boolean(workflow.requirePushApproval && !input.automatic), updateDescription: workflow.updateDescription,
                     reviewOnly: node.kind !== "legacy-delivery" && stage === "review",
                     reviewReason: node.id === "review-ci" ? "CI repair" : "push",
                     captureFailures: node.kind !== "legacy-delivery" && stage === "watch" && Boolean(node.failure),
@@ -664,6 +689,7 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
       } finally {
         run.finishedAt = Date.now();
         controllers.delete(id);
+        verdictRequests.delete(id);
         checkouts.delete(root);
         if (isolatedCheckout) checkouts.delete(isolatedCheckout);
         prune();
@@ -693,6 +719,21 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
     return status.parse(run);
   }
 
+  async function requestVerdict(runId: string, { paseo }: PluginHandlerContext) {
+    await ready;
+    const run = runs.get(runId);
+    const reviewer = run?.agents.findLast(agent => agent.phase === "input" && agent.id);
+    if (!run || run.phase !== "agent_input" || !reviewer) {
+      throw new Error("This run is not waiting for a reviewer verdict.");
+    }
+    if (verdictRequests.has(runId)) throw new Error("A verdict has already been requested. Wait for the reviewer.");
+    verdictRequests.add(runId);
+    try {
+      await paseo.agents.ref(reviewer.id).send("Please finish your review now. Start your final reply with APPROVE or BLOCK on its own line, followed by concise findings. Do not edit files.");
+    } catch (error) { verdictRequests.delete(runId); throw error; }
+    return status.parse(run);
+  }
+
   return {
     async read(runId?: string): Promise<RunFeed> {
       await ready;
@@ -710,6 +751,7 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
     stop,
     resume,
     approvePush,
+    requestVerdict,
     executeStep,
     async dispose() {
       disposed = true;

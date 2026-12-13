@@ -31,7 +31,8 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
     registerSettings: ({ id }: { id: string }) => ({
       read: async () => ({
         status: "ready", revision: "legacy-revision",
-        values: id === "workflow-library" ? legacy : id === "agent-tools" ? { enabled } : { github: true, gitlab: true },
+        values: id === "workflow-library" ? legacy : id === "agent-tools" ? { enabled }
+          : id === "worktrees" ? { globalDirectory: "", projects: [] } : { github: true, gitlab: true },
       }),
     }),
     handle: (contract: { name: string }, fn: (input: unknown, context: unknown) => unknown) => registered.set(contract.name, fn),

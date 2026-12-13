@@ -7,13 +7,14 @@ import { workflowAvailable, workflowChain, workflowLibrary } from "./shared/buil
 import { agentToolsSettings, catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, workflowRunAgentLabel } from "./shared/catalog";
 import { resolveWorkflowInputs } from "./shared/inputs";
 import { integrationSettings, tokenStatus } from "./shared/integrations";
-import { approvePush, executeStep, read, resume, start, stop, type RunInput } from "./shared/workflow";
+import { approvePush, executeStep, read, requestVerdict, resume, start, stop, type RunInput } from "./shared/workflow";
 import { createCatalogStore } from "./server/catalog";
 import { workflowTools } from "./server/agent-tools";
 import { forgeHasCredentials } from "./server/forge";
 import { createWorkflowRuns } from "./server/runs";
 import { createSchedules } from "./server/schedules";
 import { schedulesRead, schedulesSave, schedulesDelete, schedulesSetEnabled } from "./shared/schedules";
+import { worktreeSettings } from "./shared/worktrees";
 
 export default function contribute(server: PluginServerContext) {
   server.handle(providerLibraryRead, ({ cwd }) => readProviderLibrary(cwd));
@@ -24,11 +25,17 @@ export default function contribute(server: PluginServerContext) {
     return saved;
   });
   const integrations = server.registerSettings(integrationSettings);
+  const worktrees = server.registerSettings(worktreeSettings);
   const agentTools = server.registerSettings(agentToolsSettings);
-  const runs = createWorkflowRuns(undefined, server.notifications);
+  const runs = createWorkflowRuns(undefined, server.notifications, async () => {
+    const saved = await worktrees.read();
+    if (saved.status !== "ready") throw new Error("Worktree folder settings are invalid. Check Plugin Settings.");
+    return saved.values;
+  });
   const schedules = createSchedules(async (schedule, context) => {
     const result = await startRun({
       target: schedule.target, checkoutMode: schedule.checkoutMode, workflowId: schedule.workflowId,
+      automatic: schedule.automatic,
       objective: schedule.objective, parameters: schedule.parameters, title: schedule.title ?? "", remote: schedule.remote ?? "origin",
       jobs: schedule.jobs ?? [], waitMinutes: schedule.waitMinutes ?? 30, agentOverrides: schedule.agentOverrides,
     }, context);
@@ -79,13 +86,15 @@ export default function contribute(server: PluginServerContext) {
     return { github, gitlab };
   }
   async function readConfiguration(): Promise<Configuration> {
-    const [git, management, saved, credentials, scheduled] = await Promise.all([
-      integrations.read(), agentTools.read(), catalog.read(), readCredentials(), schedules.list(),
+    const [git, management, saved, credentials, scheduled, folders] = await Promise.all([
+      integrations.read(), agentTools.read(), catalog.read(), readCredentials(), schedules.list(), worktrees.read(),
     ]);
-    return configurationRead.output.parse({ guide: `${pluginGuide}\nLibrary → Per-project settings stores project-specific agent and check command overrides. Run-only agent overrides take precedence. Share or import in the Editor exports a workflow with called workflows, agents, skills, and hooks; export_workflow and import_workflow provide the same bundle to management chats. Run with workflow in the chat composer opens run setup with the draft task. Chat-started runs send a link notification to the selected run; workflow agent questions notify with a link to that agent's chat.`, credentials, schedules: scheduled,
+    return configurationRead.output.parse({ guide: `${pluginGuide}\nLibrary → Per-project settings stores project-specific agent and check command overrides. Run-only agent overrides take precedence. Share or import in the Editor exports a workflow with called workflows, agents, skills, and hooks; export_workflow and import_workflow provide the same bundle to management chats. Run with workflow in the chat composer opens run setup with the draft task. Chat-started runs send a link notification to the selected run; workflow agent questions notify with a link to that agent's chat. Worktree folders are host settings with a global folder and per-project overrides; without an override, persistent plugin data stores new worktrees. Run input automatic=true avoids questions, retries reviewer verdicts, and skips push approval gates; blocked tools can still fail the run. Interactive runs waiting for a reviewer verdict expose a Request verdict button in Runs.`, credentials, schedules: scheduled,
       settings: [
         { id: "integrations", scope: "host", location: "Plugin Settings → Paseo Workflows → Integrations", status: git.status,
           ...(git.status === "ready" ? { revision: git.revision, values: git.values } : {}) },
+        { id: "worktrees", scope: "host", location: "Plugin Settings → Paseo Workflows → Worktree folders", status: folders.status,
+          ...(folders.status === "ready" ? { revision: folders.revision, values: folders.values } : {}) },
         { id: "agent-tools", scope: "host", location: "Plugin Settings → Paseo Workflows → Agent tools", status: management.status,
           ...(management.status === "ready" ? { revision: management.revision, values: management.values } : {}) },
         { id: "workflow-library", scope: "host", location: "Workflows → Editor / Library", status: "ready", revision: saved.revision },
@@ -127,6 +136,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(stop, ({ runId }) => runs.stop(runId));
   server.handle(resume, ({ runId }, context) => resumeRun(runId, context));
   server.handle(approvePush, ({ runId, gateId }) => runs.approvePush(runId, gateId));
+  server.handle(requestVerdict, ({ runId }, context) => runs.requestVerdict(runId, context));
   server.handle(executeStep, async (input, context) => {
     const saved = await catalog.read();
     return runs.executeStep(input, saved.values, context);

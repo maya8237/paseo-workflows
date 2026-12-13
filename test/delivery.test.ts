@@ -507,7 +507,9 @@ test("runs default to a worktree, can use the current checkout, and share a pers
   }];
   const project = { projectId: "demo", projectRootPath: repo, projectDisplayName: "Demo" };
   const context = { paseo: { projects: { list: async () => ({ projects: [project] }) } } } as PluginHandlerContext;
-  const runs = createWorkflowRuns(createRunHistory(directory));
+  const folders = { globalDirectory: join(directory, "global-worktrees"),
+    projects: [{ projectId: "demo", directory: join(repo, ".worktrees") }] };
+  const runs = createWorkflowRuns(createRunHistory(directory), undefined, async () => folders);
   t.after(runs.dispose);
   const options = { workflowId: workflow.id, objective: "Write a file", remote: "origin", jobs: [], waitMinutes: 1 };
   workflow.projectId = project.projectId;
@@ -529,10 +531,17 @@ test("runs default to a worktree, can use the current checkout, and share a pers
   const isolated = await finish((await runs.start(projectInput, catalog, context)).id);
   assert.equal(isolated.checkoutMode, "worktree");
   assert.notEqual(isolated.checkout, repoPath);
+  assert.ok(isolated.checkout?.startsWith(join(repoPath, ".worktrees")));
   assert.equal(await readFile(join(isolated.checkout!, "result.md"), "utf8"), "done");
   const isolatedParent = join(isolated.checkout!, "..");
   t.after(() => rm(isolatedParent, { recursive: true, force: true }));
   await assert.rejects(readFile(join(repo, "result.md")), { code: "ENOENT" });
+  assert.equal(await g("status", "--porcelain=v1"), "", "A project-local worktree folder stays out of Git status.");
+
+  folders.projects = [];
+  const global = await finish((await runs.start(projectInput, catalog, context)).id);
+  assert.ok(global.checkout?.startsWith(folders.globalDirectory));
+  t.after(() => rm(join(global.checkout!, ".."), { recursive: true, force: true }));
 
   const current = await finish((await runs.start({ ...projectInput, checkoutMode: "current" }, catalog, context)).id);
   assert.equal(current.checkout, repoPath);
@@ -544,7 +553,7 @@ test("runs default to a worktree, can use the current checkout, and share a pers
   await runs.dispose();
 
   const restarted = createWorkflowRuns(createRunHistory(directory));
-  assert.deepEqual((await restarted.read()).runs.map(run => run.id), [local.id, current.id, isolated.id]);
+  assert.deepEqual((await restarted.read()).runs.map(run => run.id), [local.id, current.id, global.id, isolated.id]);
   await restarted.dispose();
 });
 

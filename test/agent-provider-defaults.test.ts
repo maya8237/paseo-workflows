@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveProvider, runWorkflowAgent, selectConfiguredModel, selectDefaultModel, selectProviderMode } from "../server/agents";
+import { AgentReplyNeededError } from "../server/agent-reply-needed";
 
 const entries = [
   { provider: "codex", enabled: true, status: "ready" },
@@ -81,4 +82,114 @@ test("a timed-out wait keeps following an active agent without sending the promp
   assert.equal(waits, 1);
   assert.ok(logs.some(message => message.includes("still working")));
   assert.ok(!updates.includes("failed"));
+});
+
+test("a reviewer missing its verdict waits for a user reply in the same chat", async () => {
+  let listener: ((event: { event: { type: "turn_started"; provider: "codex" } }) => void) | undefined;
+  let runs = 0;
+  let waited = 0;
+  let notices = 0;
+  const phases: string[] = [];
+  const agent = {
+    id: "reviewer-chat",
+    timeline: { subscribe(next: typeof listener) {
+      listener = next;
+      return Object.assign(() => {}, { ready: Promise.resolve() });
+    } },
+    run: async () => {
+      runs++;
+      listener?.({ event: { type: "turn_started", provider: "codex" } });
+      return { status: "idle", final: null, error: null, lastMessage: "I am still checking." };
+    },
+    waitForFinish: async () => {
+      waited++;
+      return { status: "idle", final: null, error: null, lastMessage: "APPROVE\nLooks good." };
+    },
+    archive: async () => {},
+  };
+  const workspace = { directory: "/tmp", agents: { create: async () => agent } } as unknown as Parameters<typeof runWorkflowAgent>[0];
+  const providers = { listModels: async () => ({ models: [{ id: "test", provider: "codex", label: "Test", isDefault: true }] }) } as unknown as Parameters<typeof runWorkflowAgent>[1];
+  const config = { id: "reviewer", name: "Reviewer", provider: "codex", mode: "auto", instructions: "", skills: [] };
+  let missing = 0;
+  const result = await runWorkflowAgent(workspace, providers, config, "Review", "Reviewer", new AbortController().signal,
+    phase => {
+      phases.push(phase);
+      if (phase === "input") queueMicrotask(() => listener?.({ event: { type: "turn_started", provider: "codex" } }));
+    }, () => {}, async message => {
+      if (message.startsWith("APPROVE")) return;
+      if (++missing === 3) throw new AgentReplyNeededError("Send a verdict in this chat.");
+      return "Reply with APPROVE or BLOCK.";
+    }, () => { notices++; });
+  assert.equal(result, "APPROVE\nLooks good.");
+  assert.equal(runs, 3);
+  assert.equal(waited, 1);
+  assert.ok(phases.includes("input"));
+  assert.equal(notices, 1);
+});
+
+test("automatic review retries missing verdicts without pausing for a user", async () => {
+  let listener: ((event: { event: { type: "turn_started"; provider: "codex" } }) => void) | undefined;
+  let runs = 0;
+  const phases: string[] = [];
+  const agent = {
+    id: "auto-reviewer", timeline: { subscribe(next: typeof listener) {
+      listener = next; return Object.assign(() => {}, { ready: Promise.resolve() });
+    } },
+    run: async () => {
+      listener?.({ event: { type: "turn_started", provider: "codex" } });
+      return { status: "idle", final: null, error: null, lastMessage: ++runs < 5 ? "Still reviewing." : "APPROVE\nDone." };
+    },
+    archive: async () => {},
+  };
+  const workspace = { directory: "/tmp", agents: { create: async () => agent } } as unknown as Parameters<typeof runWorkflowAgent>[0];
+  const providers = {
+    waitForReady: async () => ({ entries: [{ provider: "codex", enabled: true, status: "ready", modes: [{ id: "bypassPermissions" }] }] }),
+    listModels: async () => ({ models: [{ id: "test", provider: "codex", label: "Test", isDefault: true }] }),
+  } as unknown as Parameters<typeof runWorkflowAgent>[1];
+  const config = { id: "reviewer", name: "Reviewer", provider: "codex", mode: "auto", instructions: "", skills: [] };
+  let missing = 0;
+  const result = await runWorkflowAgent(workspace, providers, config, "Review", "Reviewer", new AbortController().signal,
+    phase => phases.push(phase), () => {}, async message => {
+      if (message.startsWith("APPROVE")) return;
+      if (++missing >= 3) throw new AgentReplyNeededError("Need verdict.");
+      return "Reply with APPROVE or BLOCK.";
+    }, undefined, true);
+  assert.equal(result, "APPROVE\nDone.");
+  assert.equal(runs, 5);
+  assert.ok(!phases.includes("input"));
+});
+
+test("automatic mode resolves a provider question without waiting for the user", async () => {
+  let listener: ((event: { event: { type: string; provider: "codex"; request?: { id: string; kind: "question"; title: string } } }) => void) | undefined;
+  let pending = true;
+  let denied = "";
+  const phases: string[] = [];
+  const request = { id: "question-1", kind: "question" as const, title: "Which item?" };
+  const agent = {
+    id: "auto-question", timeline: { subscribe(next: typeof listener) {
+      listener = next; return Object.assign(() => {}, { ready: Promise.resolve() });
+    } },
+    run: async () => {
+      listener?.({ event: { type: "turn_started", provider: "codex" } });
+      listener?.({ event: { type: "permission_requested", provider: "codex", request } });
+      return { status: "permission", final: null, error: null, lastMessage: null };
+    },
+    respondToPermission: async ({ response }: { response: { behavior: string; message: string } }) => {
+      denied = response.message; pending = false;
+    },
+    refresh: async () => ({ agent: { status: "running", pendingPermissions: pending ? [request] : [], lastError: null } }),
+    waitForFinish: async () => ({ status: "idle", final: null, error: null, lastMessage: "Used the task's item." }),
+    archive: async () => {},
+  };
+  const workspace = { directory: "/tmp", agents: { create: async () => agent } } as unknown as Parameters<typeof runWorkflowAgent>[0];
+  const providers = {
+    waitForReady: async () => ({ entries: [{ provider: "codex", enabled: true, status: "ready", modes: [{ id: "bypassPermissions" }] }] }),
+    listModels: async () => ({ models: [{ id: "test", provider: "codex", label: "Test", isDefault: true }] }),
+  } as unknown as Parameters<typeof runWorkflowAgent>[1];
+  const config = { id: "fetcher", name: "Fetcher", provider: "codex", mode: "auto", instructions: "", skills: [] };
+  const result = await runWorkflowAgent(workspace, providers, config, "Fetch", "Fetcher", new AbortController().signal,
+    phase => phases.push(phase), () => {}, undefined, undefined, true);
+  assert.equal(result, "Used the task's item.");
+  assert.match(denied, /Choose a reasonable default/);
+  assert.ok(!phases.includes("permission"));
 });
