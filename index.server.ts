@@ -25,7 +25,7 @@ export default function contribute(server: PluginServerContext) {
   });
   const integrations = server.registerSettings(integrationSettings);
   const agentTools = server.registerSettings(agentToolsSettings);
-  const runs = createWorkflowRuns();
+  const runs = createWorkflowRuns(undefined, server.notifications);
   const schedules = createSchedules(async (schedule, context) => {
     const result = await startRun({
       target: schedule.target, checkoutMode: schedule.checkoutMode, workflowId: schedule.workflowId,
@@ -63,7 +63,14 @@ export default function contribute(server: PluginServerContext) {
     const saved = await agentTools.read();
     return saved.status === "ready" && saved.values.enabled;
   };
-  const tools = workflowTools({ catalog, runs, startRun, resumeRun, enabled, readConfiguration, schedules: {
+  const startRunFromChat = async (input: RunInput, context: PluginHandlerContext) => {
+    const started = await startRun(input, context);
+    void server.notifications?.send({ title: "Workflow run started", body: `${started.workflowName} · Open run activity`,
+      key: `workflow-run-${started.id}`, open: { type: "screen", screenId: "workflow-launcher", params: { runId: started.id } } })
+      .catch(() => {});
+    return started;
+  };
+  const tools = workflowTools({ catalog, runs, startRun: startRunFromChat, resumeRun, enabled, readConfiguration, schedules: {
     list: schedules.list, save: schedules.save, delete: schedules.delete, setEnabled: schedules.setEnabled,
     setContext: schedules.setContext,
   } });
@@ -75,7 +82,7 @@ export default function contribute(server: PluginServerContext) {
     const [git, management, saved, credentials, scheduled] = await Promise.all([
       integrations.read(), agentTools.read(), catalog.read(), readCredentials(), schedules.list(),
     ]);
-    return configurationRead.output.parse({ guide: pluginGuide, credentials, schedules: scheduled,
+    return configurationRead.output.parse({ guide: `${pluginGuide}\nLibrary → Per-project settings stores project-specific agent and check command overrides. Run-only agent overrides take precedence. Share or import in the Editor exports a workflow with called workflows, agents, skills, and hooks; export_workflow and import_workflow provide the same bundle to management chats. Run with workflow in the chat composer opens run setup with the draft task. Chat-started runs send a link notification to the selected run; workflow agent questions notify with a link to that agent's chat.`, credentials, schedules: scheduled,
       settings: [
         { id: "integrations", scope: "host", location: "Plugin Settings → Paseo Workflows → Integrations", status: git.status,
           ...(git.status === "ready" ? { revision: git.revision, values: git.values } : {}) },

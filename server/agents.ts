@@ -67,6 +67,7 @@ export async function runWorkflowAgent(
   update: (phase: RunAgent["phase"], id: string, detail?: string) => void,
   log: (message: string) => void,
   afterTurn?: (message: string) => Promise<string | undefined>,
+  attention?: (agentId: string, title: string) => void,
 ) {
   signal.throwIfAborted();
   let provider = config.provider;
@@ -113,6 +114,7 @@ export async function runWorkflowAgent(
   let resume: (() => void) | undefined;
   let unsubscribe: (() => void) | undefined;
   let archive: Promise<unknown> | undefined;
+  const notifiedPermissions = new Set<string>();
   const observation = new AbortController();
   const lifetime = AbortSignal.any([signal, observation.signal]);
   const wait = <T>(work: Promise<T>) => withSignal(work, lifetime);
@@ -154,6 +156,14 @@ export async function runWorkflowAgent(
         pause("stopped");
       } else if (event.type === "turn_failed") {
         pause("failed", event.error);
+      } else if (event.type === "permission_requested") {
+        const request = event.request;
+        if (request.kind === "question" && !notifiedPermissions.has(request.id)) {
+          notifiedPermissions.add(request.id);
+          update("permission", agent.id, request.title || request.description || "The agent has a question for you.");
+          log(`${config.name} asked a question in its Paseo chat.`);
+          attention?.(agent.id, request.title || `${config.name} has a question`);
+        }
       } else if (event.type === "error") {
         observation.abort(new Error(`Could not follow ${config.name}'s Paseo chat. ${event.error}`));
       }
@@ -195,8 +205,10 @@ export async function runWorkflowAgent(
           ? agent.run(outgoing, { timeoutMs: turnTimeout })
           : agent.waitForFinish(turnTimeout));
         while (result.status === "permission" && pausedTurn < 0) {
-          update("permission", agent.id);
-          log(`${config.name} is waiting for approval in its Paseo chat.`);
+          const pending = (await wait(agent.refresh()))?.agent.pendingPermissions ?? [];
+          const question = pending.find(request => request.kind === "question");
+          update("permission", agent.id, question?.title || question?.description || "The agent needs your response in its Paseo chat.");
+          log(`${config.name} is waiting for ${question ? "an answer" : "approval"} in its Paseo chat.`);
           while (pausedTurn < 0) {
             const snapshot = await wait(agent.refresh());
             if (!snapshot) throw new Error("This agent is unavailable.");

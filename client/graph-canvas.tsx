@@ -280,8 +280,10 @@ export function GraphCanvas({ graph, kind, agents, workflows = [], selected, sel
   const activeEdge = connection ?? edge;
   const edgeSource = graph.nodes.find(node => node.id === activeEdge?.source);
   return <View onLayout={event => setViewport(event.nativeEvent.layout.width)} style={{ height: canvasHeight, backgroundColor: colors.canvas, overflow: "hidden" }}>
-    <ScrollView ref={horizontal} horizontal scrollEnabled={!panning && !endpoint && !moving} onScroll={event => { scroll.current.x = event.nativeEvent.contentOffset.x; }} scrollEventThrottle={16}>
-      <ScrollView ref={vertical} nestedScrollEnabled scrollEnabled={!panning && !endpoint && !moving} style={{ height: canvasHeight }}
+    <ScrollView ref={horizontal} horizontal showsHorizontalScrollIndicator={false} scrollEnabled={!panning && !endpoint && !moving}
+      onScroll={event => { scroll.current.x = event.nativeEvent.contentOffset.x; }} scrollEventThrottle={16}>
+      <ScrollView ref={vertical} nestedScrollEnabled showsVerticalScrollIndicator={false}
+        scrollEnabled={!panning && !endpoint && !moving} style={{ height: canvasHeight }}
         onScroll={event => { scroll.current.y = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={16}>
         <View style={{ width: width * zoom, height: height * zoom }}>
           <View accessibilityLabel="Editable workflow graph" style={[{ position: "absolute", width, height, backgroundColor: colors.canvas,

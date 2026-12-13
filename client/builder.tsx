@@ -16,6 +16,7 @@ import { useWorkflowTheme } from "./theme";
 import { ProviderLibrary } from "./provider-library";
 import { AgentFields } from "./agent-fields";
 import { ProjectChoices } from "./projects";
+import { ProjectConfiguration } from "./project-config";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { integrationSettings } from "../shared/integrations";
 import { useIntegrationCredentials, WorkflowIntegrationWarning } from "./integrations";
@@ -608,11 +609,11 @@ const categories = {
   hooks: { title: "Hooks", icon: "Terminal", add: "Add hook", hint: "Hooks run commands before or after selected steps." },
 } satisfies Record<LibraryKind, { title: string; icon: string; add: string; hint: string }>;
 
-export function Library({ catalog, edit, cwd, wide }: {
-  catalog: Catalog; edit: (next: Catalog) => void; cwd?: string; wide: boolean;
+export function Library({ catalog, edit, cwd, wide, hostId }: {
+  catalog: Catalog; edit: (next: Catalog) => void; cwd?: string; wide: boolean; hostId: string;
 }) {
   const { colors, styles, focus } = useWorkflowTheme();
-  const [source, setSource] = useState<"workflow" | "provider">("workflow");
+  const [source, setSource] = useState<"workflow" | "provider" | "project">("workflow");
   const [kind, setKind] = useState<LibraryKind>("agents");
   const [id, select] = useState<string | null>(null);
   const agents = catalog.agents;
@@ -627,8 +628,10 @@ export function Library({ catalog, edit, cwd, wide }: {
   const category = categories[kind];
   const configuredSteps = (flow: Workflow) => flow.graph ? flow.graph.nodes.flatMap(node => node.kind === "legacy-delivery" ? node.steps ?? [] : [node.step]) : flow.steps;
   const usedBy = selectedAgent
-    ? catalog.workflows.flatMap(flow => workflowNodes(flow).ordered.filter(node => node.agentId === id).map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`))
-    : selectedSkill ? agents.filter(agent => id !== null && agent.skills.includes(id)).map(agent => agent.name)
+    ? [...catalog.workflows.flatMap(flow => workflowNodes(flow).ordered.filter(node => node.agentId === id).map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`)),
+      ...catalog.projectConfigs.filter(config => config.agents.some(agent => agent.id === id)).map(config => `Project ${config.projectId}`)]
+    : selectedSkill ? [...agents.filter(agent => id !== null && agent.skills.includes(id)).map(agent => agent.name),
+      ...catalog.projectConfigs.filter(config => config.agents.some(agent => agent.skills.includes(id ?? ""))).map(config => `Project ${config.projectId}`)]
       : selectedHook ? catalog.workflows.flatMap(flow => configuredSteps(flow)
         .filter(node => id !== null && ([...node.before, ...node.after].includes(id) ||
           node.ifChecks?.some(check => [...check.before, ...check.after].includes(id))))
@@ -654,7 +657,7 @@ export function Library({ catalog, edit, cwd, wide }: {
 
   return (
     <View style={styles.stack}>
-      <View accessibilityRole="tablist" accessibilityLabel="Library categories"
+      {source !== "project" && <View accessibilityRole="tablist" accessibilityLabel="Library categories"
         style={[styles.row, { borderBottomWidth: 1, borderColor: colors.border, gap: 12 }]}>
         {(["agents", "skills", "hooks"] as const).map(key => {
           const selected = kind === key;
@@ -667,12 +670,14 @@ export function Library({ catalog, edit, cwd, wide }: {
             <Text style={[styles.body, { color: selected ? colors.accentText : colors.muted, fontWeight: "700" }]}>{categories[key].title}</Text>
           </Pressable>;
         })}
-      </View>
+      </View>}
       <View style={styles.row}>
         <Action label="Workflow library" active={source === "workflow"} onPress={() => setSource("workflow")} />
+        <Action label="Per-project settings" active={source === "project"} onPress={() => setSource("project")} />
         <Action label="From providers" active={source === "provider"} onPress={() => setSource("provider")} />
       </View>
-      {source === "provider" ? <ProviderLibrary kind={kind} cwd={cwd} /> : <>
+      {source === "project" ? <ProjectConfiguration catalog={catalog} edit={edit} hostId={hostId} cwd={cwd} />
+        : source === "provider" ? <ProviderLibrary kind={kind} cwd={cwd} /> : <>
       <Text style={styles.muted}>Create and edit workflow agents, skills, and hooks here, then assign them to any compatible node. From providers lists native definitions managed by that provider; edit those in the provider’s own configuration.</Text>
       <View style={wide ? styles.split : styles.stack}>
         <View style={[styles.section, wide && { width: 242 }, { gap: 9, padding: 12 }]}>

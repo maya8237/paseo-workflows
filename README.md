@@ -11,7 +11,7 @@ paseo plugin install github:maya8237/paseo-workflows
 paseo plugin ls
 ```
 
-In Paseo, open **Workflows → Editor**. Choose **New workflow** to start from a template, or select an existing workflow and customize it in the editor. Save your changes, open **Runs**, choose **New run**, then select a project and enter the task. Git-based steps need Git on the daemon; PR and MR steps also need credentials for the selected provider.
+In Paseo, open **Workflows → Editor**. Choose **New workflow** to start from a template, or select an existing workflow and customize it in the editor. Save your changes, open **Runs**, choose **New run**, then select a project and enter the task. **Library → Per-project settings** lets each repo use different agent settings and check commands. **Share or import** exports a workflow with its called workflows and library dependencies. The normal chat composer has **Run with workflow**, which opens the run form with your draft task. Git-based steps need Git on the daemon; PR and MR steps also need credentials for the selected provider.
 
 ## Docs and support
 

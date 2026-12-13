@@ -12,7 +12,7 @@ import { summarizePushedChanges } from "./change-description";
 export type PushedCommit = { branch: string; sha: string; remoteHash: string; fixes?: number; requiredJobs?: string[] };
 
 type Hooks = Pick<CheckWatch, "signal" | "log" | "urls" | "updateJobs"> & {
-  agent: (kind: "review" | "fix", prompt: string) => Promise<string>;
+  agent: (kind: "review" | "fix", prompt: string, afterTurn?: (message: string) => Promise<string | undefined>) => Promise<string>;
   before?: (stage: Stage) => Promise<void>;
   after?: (stage: Stage) => Promise<void>;
   deliveryTree?: string;
@@ -129,11 +129,16 @@ export async function runDelivery(cwd: string, kind: "default" | "git" | Forge, 
     await g("fetch", "--no-tags", "--no-write-fetch-head", "--", remote, reviewBase);
     const base = await g("merge-base", reviewBase, sha);
     h.log(`Reviewing before ${reason}.`);
+    let missingVerdicts = 0;
     const result = await h.agent("review", `Review the committed changes using git diff ${base} ${sha}. `
       + "Inspect correctness, regressions, and test coverage. Keep the workspace read-only. "
       + "For a review before a CI fix, identify relevant defects and suggest what to investigate. "
       + "Start your final message with APPROVE or BLOCK on its own line, followed by findings. "
-      + `Review purpose: ${reason}.`);
+      + `Review purpose: ${reason}.`, async message => {
+        if (/^(APPROVE|BLOCK)(?:\r?\n|$)/.test(message.trim())) return;
+        if (++missingVerdicts >= 3) throw new Error("The reviewer did not return an APPROVE or BLOCK verdict after three replies.");
+        return "Please finish the review. Start your reply with APPROVE or BLOCK on its own line, followed by findings. Do not edit files.";
+      });
     await verifyHead(sha);
     h.log(result.slice(0, 1600));
     if (!/^(APPROVE|BLOCK)(?:\r?\n|$)/.test(result.trim())) {

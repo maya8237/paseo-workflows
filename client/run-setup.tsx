@@ -18,9 +18,9 @@ import { integrationDefaultVisible } from "../shared/integration-defaults";
 
 export type WorkspaceTarget = { id: string; projectId: string; directory: string; name: string };
 
-export function RunSetup({ catalog, initialWorkflow, initialInput, workspace, hostId, unsaved, launched, scheduled, initialSchedule, scheduleByDefault, cancel }: {
+export function RunSetup({ catalog, initialWorkflow, initialInput, initialObjective, workspace, hostId, unsaved, launched, scheduled, initialSchedule, scheduleByDefault, cancel }: {
   catalog: Catalog; initialWorkflow?: string; workspace?: WorkspaceTarget; hostId: string; unsaved: boolean;
-  initialInput?: RunInput;
+  initialInput?: RunInput; initialObjective?: string;
   launched: (run: Status) => void; scheduled: () => void; initialSchedule?: Schedule; scheduleByDefault?: boolean; cancel: () => void;
 }) {
   const { colors, styles } = useWorkflowTheme();
@@ -39,7 +39,7 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, workspace, ho
   const [selected, select] = useState(initialSchedule?.workflowId ?? initialInput?.workflowId ?? initialWorkflow);
   const [showHidden, setShowHidden] = useState(Boolean(initialSchedule));
   const [showDelivery, setShowDelivery] = useState(false);
-  const [input, setInput] = useState({ objective: initialSchedule?.objective ?? initialInput?.objective ?? "", title: initialSchedule?.title ?? initialInput?.title ?? "", remote: initialSchedule?.remote ?? initialInput?.remote ?? "origin", jobs: initialSchedule?.jobs?.join("\n") ?? initialInput?.jobs.join("\n") ?? "", wait: String(initialSchedule?.waitMinutes ?? initialInput?.waitMinutes ?? 30) });
+  const [input, setInput] = useState({ objective: initialSchedule?.objective ?? initialInput?.objective ?? initialObjective ?? "", title: initialSchedule?.title ?? initialInput?.title ?? "", remote: initialSchedule?.remote ?? initialInput?.remote ?? "origin", jobs: initialSchedule?.jobs?.join("\n") ?? initialInput?.jobs.join("\n") ?? "", wait: String(initialSchedule?.waitMinutes ?? initialInput?.waitMinutes ?? 30) });
   const [parameters, setParameters] = useState<InputValues>(initialSchedule?.parameters ?? initialInput?.parameters ?? {});
   const [overrides, setOverrides] = useState<Record<string, AgentConfig[]>>(initialSchedule ? { [initialSchedule.workflowId]: initialSchedule.agentOverrides ?? [] } : initialInput ? { [initialInput.workflowId]: initialInput.agentOverrides ?? [] } : {});
   const [busy, setBusy] = useState(false);

@@ -8,7 +8,7 @@ import { Action, Section } from "./controls";
 import { useWorkflowTheme } from "./theme";
 
 const phases: Record<RunAgent["phase"], string> = {
-  running: "Running", permission: "Needs approval", finished: "Finished", failed: "Failed", stopped: "Stopped",
+  running: "Running", permission: "Needs response", finished: "Finished", failed: "Failed", stopped: "Stopped",
 };
 
 const activeAgent = (agent: RunAgent) => agent.phase === "running" || agent.phase === "permission";
@@ -39,7 +39,8 @@ export function AgentChats({ agents, waitingForAgent, open }: {
     {open && <Action label={agent === paused ? "Continue in chat" : "Open chat"} icon="MessageSquare"
       primary={agent === paused || agent.phase === "permission"} onPress={() => open(agent.id)} />}
   </View>;
-  return <Section title={active.length ? `Active agents · ${active.length}` : paused ? "Agent needs attention" : "Agent chats"}>
+  return <Section title={active.some(agent => agent.phase === "permission") || paused
+    ? "Agent needs attention" : active.length ? `Active agents · ${active.length}` : "Agent chats"}>
     {paused && card(paused)}
     {active.map(card)}
     {!active.length && finished.slice(0, 3).map(card)}

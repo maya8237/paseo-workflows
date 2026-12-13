@@ -86,10 +86,15 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
       if (!failures.length) {
         const before = await tree();
         if (on("review")) {
+          let missingVerdicts = 0;
           const result = (await h.agent("review", `${readRules}\n\n${task}\n\n`
             + (trackGit ? "Review git diff HEAD and inspect all untracked source files. " : "Inspect the files related to the objective and the implementation report. ")
             + "Look for correctness issues and missing checks. "
-            + "Start your final reply with APPROVE or BLOCK on its own line, followed by findings.")).trim();
+            + "Start your final reply with APPROVE or BLOCK on its own line, followed by findings.", async message => {
+              if (/^(APPROVE|BLOCK)(?:\r?\n|$)/.test(message.trim())) return;
+              if (++missingVerdicts >= 3) throw new Error("The reviewer did not return an APPROVE or BLOCK verdict after three replies.");
+              return "Please finish the review. Start your reply with APPROVE or BLOCK on its own line, followed by findings. Do not edit files.";
+            })).trim();
           if (await tree() !== before) throw new WorkflowInvariantError("The reviewer changed the checkout.");
           if (!/^(APPROVE|BLOCK)(?:\r?\n|$)/.test(result)) {
             throw new Error("The reviewer did not return an APPROVE or BLOCK verdict.");

@@ -6,6 +6,7 @@ import { AppearanceSettings } from "./client/appearance";
 import { IntegrationSettings } from "./client/integrations";
 import { AgentToolsSettings } from "./client/agent-tools-settings";
 import { WorkflowSettings } from "./client/workflow-settings";
+import { ChatWorkflowLauncher } from "./client/chat-launcher";
 
 export default function contribute(client: PluginClientContext) {
   client.addSettingsScreen({
@@ -41,6 +42,17 @@ export default function contribute(client: PluginClientContext) {
     context: "workspace",
     onSelect({ workspaceLayout }) {
       workspaceLayout.open({ panelId: "workflows" });
+    },
+  });
+  client.addComposerItem({ id: "run-with-workflow", Component: props =>
+    <WorkflowTheme theme={props.theme}><ChatWorkflowLauncher hostId={props.host.id}
+      open={(workspaceId, objective) => client.workspaceLayout(workspaceId).open({
+        panelId: "workflows", params: { newRun: "1", objective },
+      })} /></WorkflowTheme>,
+  });
+  client.addSlashCommand({ name: "workflow", description: "Run a saved workflow", argumentHint: "task (optional)",
+    context: "agent", onSubmit({ workspaceLayout, args }) {
+      workspaceLayout.open({ panelId: "workflows", params: { newRun: "1", objective: args } });
     },
   });
   return () => {};

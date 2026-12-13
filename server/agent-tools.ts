@@ -2,7 +2,8 @@ import { defineAgentTool, type AgentToolContext, type AgentToolResult, type Plug
 import { providerLibraryRead } from "../shared/provider-library";
 import { readProviderLibrary } from "./provider-library";
 import { z } from "zod";
-import { agent, graphNode, workflowGraph, commandStages, hook, ifCheck, skill, stages, step, template, workflow, workflowNodes, type Catalog, type Workflow } from "../shared/builder";
+import { agent, graphNode, workflowGraph, commandStages, hook, ifCheck, skill, stages, step, template, workflow, workflowNodes, projectConfig, catalogIssue, type Catalog, type Workflow } from "../shared/builder";
+import { exportWorkflow, importWorkflow } from "../shared/share";
 import type { Configuration } from "../shared/plugin-info";
 import type { CatalogSnapshot } from "../shared/catalog";
 import { executeStep, read, runInput, stop, type RunInput, type Status } from "../shared/workflow";
@@ -19,6 +20,8 @@ const op = z.discriminatedUnion("op", [
   z.object({ op: z.literal("delete_skill"), id }),
   z.object({ op: z.literal("upsert_hook"), hook }),
   z.object({ op: z.literal("delete_hook"), id }),
+  z.object({ op: z.literal("upsert_project_config"), config: projectConfig }),
+  z.object({ op: z.literal("delete_project_config"), projectId: z.string().min(1) }),
   z.object({ op: z.literal("upsert_node"), workflowId: id, node: graphNode }),
   z.object({ op: z.literal("delete_node"), workflowId: id, id }),
   z.object({ op: z.literal("set_graph"), workflowId: id, graph: workflowGraph }),
@@ -110,6 +113,8 @@ function applyOperation(catalog: Catalog, change: z.infer<typeof op>): Catalog {
     case "delete_skill": return { ...catalog, skills: remove(catalog.skills, change.id, entryId, "skill") };
     case "upsert_hook": return { ...catalog, hooks: upsert(catalog.hooks, change.hook, entryId) };
     case "delete_hook": return { ...catalog, hooks: remove(catalog.hooks, change.id, entryId, "hook") };
+    case "upsert_project_config": return { ...catalog, projectConfigs: upsert(catalog.projectConfigs, change.config, item => item.projectId) };
+    case "delete_project_config": return { ...catalog, projectConfigs: remove(catalog.projectConfigs, change.projectId, item => item.projectId, "project configuration") };
     case "set_graph": return changeWorkflow(catalog, change.workflowId, workflow => ({ ...workflow, graph: change.graph }));
     case "upsert_node": return changeWorkflow(catalog, change.workflowId, workflow => {
       if (!workflow.graph) throw new Error("Use set_graph to define nodes before editing them individually.");
@@ -176,7 +181,7 @@ export function workflowTools(deps: ToolDeps) {
         .refine(value => value.operation !== "restore" || Boolean(value.revision && value.version), "Restore requires revision and version."),
       async input => input.operation === "list" ? { structuredContent: { versions: await deps.catalog.versions(input.workflowId) } }
         : { structuredContent: await deps.catalog.restore(input.revision!, input.version!, input.workflowId) }),
-    tool("read_catalog", "Read the full workflow catalog and its revision before editing. Includes required run inputs, starter templates, agents and their instructions, skills, hooks, and step configuration. For integrations/settings/schedules/tool schemas, read_configuration first.",
+    tool("read_catalog", "Read the full workflow catalog and its revision before editing. Includes required run inputs, starter templates, project configurations, agents and their instructions, skills, hooks, and step configuration. For integrations/settings/schedules/tool schemas, read_configuration first.",
       z.object({}), async () => ({
         structuredContent: {
           ...await deps.catalog.read(),
@@ -188,6 +193,23 @@ export function workflowTools(deps: ToolDeps) {
           ],
         },
       })),
+    tool("export_workflow", "Export a workflow and its called workflows, agents, skills, and hooks as a portable bundle.",
+      z.object({ workflowId: id }), async ({ workflowId }) => {
+        const saved = await deps.catalog.read();
+        return { text: exportWorkflow(saved.values, workflowId) };
+      }),
+    tool("import_workflow", "Import a shared workflow bundle. Conflicting IDs are copied; project scope is cleared. Requires the current catalog revision.",
+      z.object({ revision: z.string().min(1), bundle: z.string().min(1) }), async ({ revision, bundle }) => {
+        let rootId = "";
+        const saved = await deps.catalog.update(revision, catalog => {
+          const imported = importWorkflow(catalog, bundle);
+          const issue = catalogIssue(imported.catalog);
+          if (issue) throw new Error(issue);
+          rootId = imported.rootId;
+          return imported.catalog;
+        });
+        return { text: `Imported workflow ${rootId}.`, structuredContent: saved };
+      }),
     tool("edit_catalog", "Apply ordered edits atomically to saved workflows, agents, skills, hooks, stages, or Implement If checks. Graph workflows use set_graph/upsert_node/delete_node with unique node IDs and explicit next/failure connections; If edits require an Implement nodeId. Legacy step edits use stage IDs. Upserts replace the record at its stable ID or stage. Include the current revision and any referenced records in the same edit.",
       editInput, async ({ revision, operations }, { signal }) => {
         const saved = await deps.catalog.update(revision, catalog => {

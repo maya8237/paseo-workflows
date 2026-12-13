@@ -7,7 +7,7 @@ test("node instructions reach the selected agent without changing shared agent i
   const workflow = template("default", "custom", "Custom");
   workflow.steps = [{ stage: "implement", enabled: true, agentId: "implementer", before: [], after: [], commands: [],
     instructions: "Use the project migration checklist." }];
-  const catalog = { workflows: [workflow], agents: defaultAgents, skills: [], hooks: [] };
+  const catalog = { workflows: [workflow], agents: defaultAgents, skills: [], hooks: [], projectConfigs: [] };
   let received = "";
   const steps = stepsFor(process.cwd(), workflow, catalog, new AbortController().signal, () => {}, () => {},
     async (_agent, prompt) => { received = prompt; return "done"; }, () => {});

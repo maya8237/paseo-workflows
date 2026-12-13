@@ -5,7 +5,7 @@ import { useRpc, useSettings, useSubscription, useWorkspace, type PluginHostNavi
 import { catalogIssue, type WorkflowTemplate, type Catalog, type Workflow } from "../shared/builder";
 import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, Library, makeWorkflow } from "./builder";
-import { Action, Section } from "./controls";
+import { Action, Field, Section } from "./controls";
 import { Runs } from "./runs";
 import type { Schedule } from "../shared/schedules";
 import { Schedules } from "./schedules";
@@ -16,6 +16,7 @@ import { WorkflowPicker } from "./workflow-picker";
 import { integrationSettings } from "../shared/integrations";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import type { RunInput } from "../shared/workflow";
+import { exportWorkflow, importWorkflow } from "../shared/share";
 import { useIntegrationCredentials } from "./integrations";
 
 type Tab = "Runs" | "Editor" | "Library";
@@ -25,35 +26,42 @@ const templateNames: Record<WorkflowTemplate, string> = {
   git: "Git Repair", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
 };
 
-export function WorkflowPanel({ workspaceId, navigation, host }: {
+export function WorkflowPanel({ workspaceId, navigation, host, params }: {
   workspaceId?: string; navigation?: PluginHostNavigationActions; host: PluginHostProps["host"];
+  params?: Readonly<Record<string, string | number>>;
 }) {
   const workspace = useWorkspace(workspaceId ?? "", snapshot => ({
     id: snapshot.id, projectId: snapshot.projectId, directory: snapshot.directory, name: snapshot.title ?? snapshot.name,
   }), (left, right) => left?.id === right?.id && left?.projectId === right?.projectId &&
     left?.directory === right?.directory && left?.name === right?.name);
-  return <Workbench key={workspaceId ?? host.id} workspace={workspace ?? undefined}
+  return <Workbench key={`${workspaceId ?? host.id}/${params?.newRun ?? ""}/${params?.objective ?? ""}/${params?.runId ?? ""}`}
+    workspace={workspace ?? undefined} initialNewRun={params?.newRun === "1"} initialObjective={String(params?.objective ?? "")}
+    initialRunId={typeof params?.runId === "string" ? params.runId : undefined}
     hostId={host.id} openAgent={navigation && (agentId => navigation.openAgent({ agentId, serverId: host.id }))} />;
 }
 
-function Workbench({ workspace, hostId, openAgent }: {
+function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjective, initialRunId }: {
   workspace?: WorkspaceTarget;
   hostId: string; openAgent?: (id: string) => void;
+  initialNewRun?: boolean; initialObjective?: string; initialRunId?: string;
 }) {
   const { colors, styles, focus } = useWorkflowTheme();
-  const [tab, setTab] = useState<Tab>(workspace ? "Editor" : "Runs");
+  const [tab, setTab] = useState<Tab>(initialNewRun || initialRunId ? "Runs" : workspace ? "Editor" : "Runs");
   const [width, setWidth] = useState(0);
   const [adding, setAdding] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [shareText, setShareText] = useState("");
+  const [importText, setImportText] = useState("");
   const [showHidden, setShowHidden] = useState(false);
   const [draft, setDraft] = useState<{ catalog: Catalog; revision: string } | null>(null);
   const [selected, select] = useState("");
   const [error, setError] = useState("");
-  const [newRun, setNewRun] = useState(false);
+  const [newRun, setNewRun] = useState(Boolean(initialNewRun));
   const [editingSchedule, setEditingSchedule] = useState<Schedule>();
   const [scheduleByDefault, setScheduleByDefault] = useState(false);
   const [initialWorkflow, setInitialWorkflow] = useState<string>();
   const [initialRunInput, setInitialRunInput] = useState<RunInput>();
-  const [runId, setRunId] = useState<string>();
+  const [runId, setRunId] = useState<string | undefined>(initialRunId);
   const saving = useRef(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [snapshot, setSnapshot] = useState<CatalogSnapshot>();
@@ -158,7 +166,29 @@ function Workbench({ workspace, hostId, openAgent }: {
             accessibilityLabel={selectedWorkflow ? `Run ${selectedWorkflow.name}` : "Run selected workflow"}
             disabled={!selectedWorkflow?.enabled || Boolean(draft) || Boolean(connectionError)} onPress={setup} />
           <Action label="New workflow" icon="Plus" active={adding} onPress={() => setAdding(value => !value)} />
+          <Action label="Share or import" icon="Share2" active={sharing} onPress={() => {
+            setSharing(value => !value);
+            if (selectedWorkflow && library) {
+              try { setShareText(exportWorkflow(library, selectedWorkflow.id)); setError(""); }
+              catch (problem) { setError(String(problem)); }
+            }
+          }} />
         </View>
+        {sharing && <Section title="Share workflows">
+          <Text style={styles.muted}>Copy this bundle to share the selected workflow. It includes called workflows and their agents, skills, and hooks. Review instructions before sharing.</Text>
+          <ScrollView style={{ maxHeight: 180 }}><Text selectable style={styles.muted}>{shareText}</Text></ScrollView>
+          <Field label="Paste a workflow bundle" value={importText} edit={setImportText} multiline
+            hint="Import creates a copy when an ID already exists. Project scope is removed so you can choose where to use it." />
+          <View style={styles.row}><Action label="Import workflow" icon="Download" disabled={!importText.trim()} onPress={() => {
+            if (!library) return;
+            try {
+              const imported = importWorkflow(library, importText);
+              const issue = catalogIssue(imported.catalog);
+              if (issue) throw new Error(issue);
+              edit(imported.catalog); select(imported.rootId); setImportText(""); setSharing(false); setError("");
+            } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
+          }} /></View>
+        </Section>}
         {adding && <View style={[styles.row, { alignSelf: "flex-end" }]}>
           <Text style={styles.muted}>Templates are starting points. Empty has no steps; Default builds code; Default with Fetch fetches an item, then calls Default; Git Repair delivers changes and repairs CI.</Text>
           <Action label="Add Empty workflow" icon="Plus" onPress={() => add("empty")} />
@@ -176,9 +206,9 @@ function Workbench({ workspace, hostId, openAgent }: {
           <Text style={styles.body}>{hiddenCount ? "Choose Show hidden to reveal them." : "Create a workflow to get started."}</Text>
         </Section>}
       </>}
-      {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} wide={width >= 800} />}
+      {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} hostId={hostId} wide={width >= 800} />}
       {tab === "Runs" && (newRun ? library && <RunSetup catalog={library} hostId={hostId} workspace={workspace}
-        initialWorkflow={initialWorkflow} initialInput={initialRunInput} initialSchedule={editingSchedule} scheduleByDefault={scheduleByDefault} unsaved={Boolean(draft)}
+        initialWorkflow={initialWorkflow} initialInput={initialRunInput} initialObjective={initialObjective} initialSchedule={editingSchedule} scheduleByDefault={scheduleByDefault} unsaved={Boolean(draft)}
         scheduled={() => setNewRun(false)}
         launched={run => { setRunId(run.id); setNewRun(false); setInitialRunInput(undefined); }} cancel={() => { setNewRun(false); setInitialRunInput(undefined); }} />
         : <>

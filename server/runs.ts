@@ -2,11 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, realpath, rm, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
-import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginNotifications } from "@getpaseo/plugin/server";
 import { callTargetId, stageLabel, workflowAgents, workflowAvailable, workflowChain, workflowLaunchIssue, workflowNodes, type Catalog, type GraphNode, type Step, type Workflow } from "../shared/builder";
 import { defaultIntegrations, integrationIssue, type Forge, type Integrations } from "../shared/integrations";
 import { isActiveRun, isPausedRun, status, type DeliveryOptions, type ExecuteStepInput, type RunEvent, type RunFeed, type RunInput } from "../shared/workflow";
 import { resolveWorkflowInputs, workflowInputFields } from "../shared/inputs";
+import { catalogForProject } from "../shared/project-config";
 import { initialGraphState, runGraph } from "./graph-runner";
 import { graphIssue, migrateWorkflowGraph } from "../shared/graph";
 import { runDefault } from "./isolated-runner";
@@ -59,7 +60,7 @@ async function resolveTarget(input: RunInput["target"], paseo: Paseo) {
   return { target: { kind: input.kind, label, directory }, projectId, workspace };
 }
 
-export function createWorkflowRuns(history = createRunHistory()) {
+export function createWorkflowRuns(history = createRunHistory(), notifications?: PluginNotifications) {
   const runs = new Map<string, StoredRun>();
   const controllers = new Map<string, AbortController>();
   const approvals = new Map<string, { gateId: string; resolve: () => void }>();
@@ -147,6 +148,8 @@ export function createWorkflowRuns(history = createRunHistory()) {
     if (!workflow?.enabled) throw new Error("Choose an enabled workflow from the library.");
     const { target: destination, projectId, workspace } = await resolveTarget(input.target, paseo);
     if (!workflowAvailable(workflow, projectId)) throw new Error("This workflow is available only in its Paseo project.");
+    catalog = catalogForProject(catalog, projectId);
+    workflow = catalog.workflows.find(entry => entry.id === input.workflowId)!;
     const controller = new AbortController();
     const { signal } = controller;
     const gitRoot = await repositoryRoot(destination.directory, signal);
@@ -433,7 +436,11 @@ export function createWorkflowRuns(history = createRunHistory()) {
                 run.phase = "running";
                 event("milestone", `${config.name} continued`, current.name);
               }
-            }, log, afterTurn);
+            }, log, afterTurn, (agentId, title) => {
+              void notifications?.send({ title, body: `${current.name} is waiting for your answer.`,
+                key: `workflow-question-${agentId}`, open: { type: "agent", agentId } })
+                .catch(() => log(`Could not notify about ${config.name}'s question.`));
+            });
             if (graphNode && continuation.graph) continuation.graph.context = `${continuation.graph.context}\n${current.name}/${graphNode.id}: ${result.slice(0, 16000)}`.slice(-64000);
             return result;
           }, message => event("milestone", message, current.name));
@@ -558,6 +565,10 @@ export function createWorkflowRuns(history = createRunHistory()) {
                   });
                   continuation.tree = result.deliveryTree;
                   continuation.push = result.pushed ?? continuation.push;
+                  if (beforeCommit && node.id === "commit-1" && state.stack.at(-1)?.visits["fix-1"] &&
+                    beforeCommit === await git(cwd, signal, "rev-parse", "HEAD")) {
+                    throw new Error("The repair agent left no changes to commit.");
+                  }
                   if (beforeCommit && beforeCommit !== await git(cwd, signal, "rev-parse", "HEAD")) {
                     delete continuation.push;
                     delete continuation.graphReview;
