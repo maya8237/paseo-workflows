@@ -19,6 +19,7 @@ import { ProjectChoices } from "./projects";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { integrationSettings } from "../shared/integrations";
 import { useIntegrationCredentials, WorkflowIntegrationWarning } from "./integrations";
+import { sortWorkflows } from "./workflow-picker";
 import type { WorkspaceTarget } from "./run-setup";
 
 function useIntegrationVisibility() {
@@ -366,8 +367,8 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
               <Text style={styles.muted}>{workflow.graph ? "Run this workflow here, then continue to the next node." : "Workflow to call after this one succeeds"}</Text>
               {callTarget && callTarget.kind !== "default" && !nodes.enabled("push") &&
                 <Text style={styles.muted}>Enable Push here if this is the first workflow in the run.</Text>}
-              <Choices items={catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId)
-                && (integrationVisible(item) || item.id === step.targetWorkflowId)).map(item => ({
+              <Choices items={sortWorkflows(catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId)
+                && (integrationVisible(item) || item.id === step.targetWorkflowId))).map(item => ({
                 id: item.id, name: item.enabled ? item.name : `${item.name} (off)`,
               }))} selected={step.targetWorkflowId ? [step.targetWorkflowId] : []}
                 empty="Create another workflow to use this step."
@@ -382,8 +383,8 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
                   const target = catalog.workflows.find(item => item.id === step.routes?.[route]);
                   return target && target.kind !== "default" ? <WorkflowIntegrationWarning kinds={[target.kind]} /> : null;
                 })()}
-                <Choices items={catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId)
-                  && (integrationVisible(item) || item.id === step.routes?.[route]))
+                <Choices items={sortWorkflows(catalog.workflows.filter(item => item.id !== workflow.id && workflowAvailable(item, workflow.projectId)
+                  && (integrationVisible(item) || item.id === step.routes?.[route])))
                   .map(item => ({ id: item.id, name: item.enabled ? item.name : `${item.name} (off)` }))}
                   selected={step.routes?.[route] ? [step.routes[route]!] : []}
                   empty="Create another workflow to use this route."
