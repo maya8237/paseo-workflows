@@ -6,6 +6,17 @@ export function graphNodeId(nodes: readonly GraphNode[], prefix = "node") {
   return `${prefix}-${index}`;
 }
 
+export function graphConnectionTarget(nodes: readonly GraphNode[], positions: readonly { x: number; y: number }[], source: string,
+  endpoint: { x: number; y: number }, tileSize = 92): GraphNode | undefined {
+  return nodes.find((node, index) => node.id !== source && endpoint.x >= positions[index].x - 20
+    && endpoint.x <= positions[index].x + tileSize + 12 && endpoint.y >= positions[index].y - 12
+    && endpoint.y <= positions[index].y + tileSize + 12);
+}
+
+export function connectGraphNodes(graph: WorkflowGraph, source: string, port: "next" | "failure", target: string): WorkflowGraph {
+  return { ...graph, nodes: graph.nodes.map(node => node.id === source ? { ...node, [port]: target } : node) };
+}
+
 export function graphClipboard(nodes: readonly GraphNode[], selected: readonly string[], entry?: string | null) {
   const copied = nodes.filter(node => selected.includes(node.id));
   // Cycles have no node without incoming edges. Keep the selected start first as the paste fallback.

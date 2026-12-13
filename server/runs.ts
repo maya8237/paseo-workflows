@@ -386,7 +386,7 @@ export function createWorkflowRuns(history = createRunHistory()) {
         let agentWorkspace: Promise<ReturnType<Paseo["workspaces"]["ref"]>> | undefined;
         const workspaceForAgent = () => {
           agentWorkspace ??= workspace?.directory === cwd ? Promise.resolve(workspace) : paseo.workspaces.create({
-            source: { kind: "directory", path: cwd }, title: `Workflow · ${workflow.name}`, background: true,
+            source: { kind: "directory", path: cwd }, title: `Workflow · ${workflow.name}`, background: false,
           });
           return agentWorkspace;
         };
@@ -662,7 +662,7 @@ export function createWorkflowRuns(history = createRunHistory()) {
           ({ id, phase, workflowId, workflowName, title, target, startedAt, finishedAt, step })),
         selected: (() => {
           const selection = (runId ? runs.get(runId) : undefined) ?? newest.find(isActiveRun) ?? newest[0];
-          return selection ? status.parse(selection) : null;
+          return selection ? status.parse({ ...selection, rerunInput: selection.continuation?.input }) : null;
         })(),
       };
     },

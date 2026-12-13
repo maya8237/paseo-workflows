@@ -549,7 +549,9 @@ test("a stopped or failed agent can continue in the same chat, and a paused run 
     },
     async archive() { archived++; },
   };
-  const context = { paseo: { workspaces: { create: async () => ({
+  const context = { paseo: { providers: { listModels: async () => ({ models: [
+    { id: "test", provider: "codex", label: "Test", isDefault: true },
+  ] }) }, workspaces: { create: async () => ({
     directory: work,
     agents: { create: async ({ config, env }: PaseoWorkspaceAgentCreateOptions) => {
       assert.deepEqual(config, { provider: "codex/test", modeId: "auto", options: { sandbox_mode: "read-only" } });

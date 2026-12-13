@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState, type ComponentRef } from "react";
-import { PanResponder, Platform, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
+import { PanResponder, Platform, Pressable, ScrollView, Text, View, type PointerEvent as NativePointerEvent, type ViewStyle } from "react-native";
 import { Icon, copyText } from "@getpaseo/plugin/client/ui";
 import { type GraphNode, type WorkflowGraph, graphIssue } from "../shared/graph";
-import { graphClipboard, linearGraphOrder, moveGraphNode, pasteGraphNodes, readGraphClipboard, removeGraphNodes } from "../shared/graph-edit";
+import { connectGraphNodes, graphClipboard, graphConnectionTarget, linearGraphOrder, moveGraphNode, pasteGraphNodes, readGraphClipboard, removeGraphNodes } from "../shared/graph-edit";
 import { agentStages, stageLabel, type Agent, type Workflow } from "../shared/builder";
 import { Edge, stepIcons } from "./canvas";
 import { Action, CompactSelect, Field } from "./controls";
@@ -12,6 +12,45 @@ let copiedNodes = "";
 const tileSize = 92;
 type Point = { x: number; y: number };
 type Connection = { source: string; port: "next" | "failure" };
+const shouldStartGraphDrag = (dx: number, dy: number) => Math.abs(dx) + Math.abs(dy) > 4;
+type WebPointerEvent = NativePointerEvent;
+
+function useWebPointerDrag(start: () => void, move: (delta: Point) => void, finish: (delta: Point, point: Point) => void) {
+  const tracking = useRef<{ id: number; x: number; y: number; active: boolean } | undefined>(undefined);
+  const dragged = useRef(false);
+  const callbacks = useRef({ start, move, finish }); callbacks.current = { start, move, finish };
+  const handlers = useMemo(() => ({
+    onPointerDown: (event: WebPointerEvent) => {
+      if (event.nativeEvent.button !== 0) return;
+      event.stopPropagation();
+      (event.currentTarget as unknown as { setPointerCapture?: (id: number) => void }).setPointerCapture?.(event.nativeEvent.pointerId);
+      dragged.current = false;
+      tracking.current = { id: event.nativeEvent.pointerId, x: event.nativeEvent.clientX, y: event.nativeEvent.clientY, active: false };
+    },
+    onPointerMove: (event: WebPointerEvent) => {
+      const active = tracking.current;
+      if (!active || active.id !== event.nativeEvent.pointerId) return;
+      const delta = { x: event.nativeEvent.clientX - active.x, y: event.nativeEvent.clientY - active.y };
+      if (!active.active && !shouldStartGraphDrag(delta.x, delta.y)) return;
+      event.preventDefault();
+      if (!active.active) { active.active = true; dragged.current = true; callbacks.current.start(); }
+      callbacks.current.move(delta);
+    },
+    onPointerUp: (event: WebPointerEvent) => {
+      const active = tracking.current;
+      if (!active || active.id !== event.nativeEvent.pointerId) return;
+      tracking.current = undefined;
+      if (active.active) callbacks.current.finish({ x: event.nativeEvent.clientX - active.x, y: event.nativeEvent.clientY - active.y },
+        { x: event.nativeEvent.clientX, y: event.nativeEvent.clientY });
+    },
+    onPointerCancel: (event: WebPointerEvent) => {
+      if (tracking.current?.id !== event.nativeEvent.pointerId) return;
+      tracking.current = undefined;
+      callbacks.current.finish({ x: 0, y: 0 }, { x: event.nativeEvent.clientX, y: event.nativeEvent.clientY });
+    },
+  }), []);
+  return { ...handlers, consumeDragClick: () => { const result = dragged.current; dragged.current = false; return result; } };
+}
 export const graphNodeLabel = (node: GraphNode, kind: Workflow["kind"]) => node.name || (node.kind === "legacy-delivery"
   ? "Git delivery and CI repair" : node.kind === "condition" ? "Condition" : node.kind === "retry" ? "Retry limit" : stageLabel(node.step.stage, kind));
 const outputY = (port: Connection["port"]) => port === "failure" ? 72 : 46;
@@ -38,25 +77,33 @@ function ToolButton({ label, icon, onPress, active, disabled, danger, tooltipBel
 
 function OutputPort({ node, port, active, zoom, press, start, drag, finish }: {
   node: GraphNode; port: Connection["port"]; active: boolean; zoom: number; press: () => void;
-  start: () => void; drag: (delta: Point) => void; finish: (delta: Point) => void;
+  start: () => void; drag: (delta: Point) => void; finish: (delta: Point, point?: Point) => void;
 }) {
   const { colors, focus } = useWorkflowTheme();
   const responder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) + Math.abs(gesture.dy) > 4,
+    // Claim a port drag before the surrounding ScrollViews can interpret it as
+    // a scroll gesture. The start handler remains false so taps still reach the
+    // port's activation action.
+    onMoveShouldSetPanResponderCapture: (_, gesture) => shouldStartGraphDrag(gesture.dx, gesture.dy),
+    onMoveShouldSetPanResponder: (_, gesture) => shouldStartGraphDrag(gesture.dx, gesture.dy),
     onPanResponderGrant: start,
     onPanResponderMove: (_, gesture) => drag({ x: gesture.dx / zoom, y: gesture.dy / zoom }),
     onPanResponderRelease: (_, gesture) => finish({ x: gesture.dx / zoom, y: gesture.dy / zoom }),
     onPanResponderTerminate: () => finish({ x: 0, y: 0 }),
     onPanResponderTerminationRequest: () => false,
   }), [start, drag, finish, zoom]);
+  const pointerDrag = useWebPointerDrag(start, delta => drag({ x: delta.x / zoom, y: delta.y / zoom }),
+    (delta, point) => finish({ x: delta.x / zoom, y: delta.y / zoom }, point));
   const connected = Boolean(node[port]);
   const label = port === "failure" ? node.kind === "retry" ? "LIMIT" : "FAIL" : node.kind === "condition" ? "PASS" : "";
   const pathColor = port === "failure" ? colors.danger : colors.success;
   return <View style={{ position: "absolute", left: tileSize - 12, top: outputY(port) - 12, zIndex: 5 }}>
-    <Pressable {...responder.panHandlers} accessibilityRole="button" accessibilityLabel={`Connect ${node.id} ${port}`}
-      accessibilityHint="Drag to another node, or activate to choose a connection." onPress={press} hitSlop={5}
-      style={[focus, { width: 24, height: 24, alignItems: "center", justifyContent: "center" }]}>
+    <Pressable {...(Platform.OS === "web" ? pointerDrag : responder.panHandlers)} accessibilityRole="button" accessibilityLabel={`Connect ${node.id} ${port}`}
+      accessibilityHint="Drag to another node, or activate to choose a connection."
+      onPress={() => { if (Platform.OS === "web" && pointerDrag.consumeDragClick()) return; press(); }} hitSlop={5}
+      style={[focus, { width: 24, height: 24, alignItems: "center", justifyContent: "center" },
+        Platform.select({ web: { touchAction: "none" } as ViewStyle })]}>
       <View style={{ width: connected ? 10 : 17, height: connected ? 10 : 17, borderRadius: 9, borderWidth: 1.5,
         borderColor: pathColor, backgroundColor: active || connected ? pathColor : colors.panel,
         alignItems: "center", justifyContent: "center" }}>
@@ -68,17 +115,21 @@ function OutputPort({ node, port, active, zoom, press, start, drag, finish }: {
   </View>;
 }
 
-function GraphCard({ node, position, kind, subtitle, selected, entry, zoom, connecting, open, preview, move, connect, dragConnection, finishConnection, add }: {
+function GraphCard({ node, position, kind, subtitle, selected, entry, zoom, connecting, open, preview, move, connect, dragConnection, finishConnection, addAtStart }: {
   node: GraphNode; position: Point; kind: Workflow["kind"]; subtitle: string; selected: boolean; entry: boolean; zoom: number;
   connecting?: Connection; open: () => void; preview: (position: Point | null) => void; move: (position: Point) => void;
   connect: (port: Connection["port"]) => void; dragConnection: (port: Connection["port"], delta: Point) => void;
-  finishConnection: (port: Connection["port"], delta: Point) => void; add?: () => void;
+  finishConnection: (port: Connection["port"], delta: Point, point?: Point) => void;
+  addAtStart?: () => void;
 }) {
   const { colors, focus } = useWorkflowTheme();
   const origin = useRef(position);
   const responder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) + Math.abs(gesture.dy) > 4,
+    // This responder is attached only to the card face, leaving output ports
+    // free to claim their own connection drags.
+    onMoveShouldSetPanResponderCapture: (_, gesture) => shouldStartGraphDrag(gesture.dx, gesture.dy),
+    onMoveShouldSetPanResponder: (_, gesture) => shouldStartGraphDrag(gesture.dx, gesture.dy),
     onPanResponderGrant: () => { origin.current = position; },
     onPanResponderMove: (_, gesture) => preview({ x: Math.max(24, origin.current.x + gesture.dx / zoom), y: Math.max(40, origin.current.y + gesture.dy / zoom) }),
     onPanResponderRelease: (_, gesture) => {
@@ -87,17 +138,27 @@ function GraphCard({ node, position, kind, subtitle, selected, entry, zoom, conn
     onPanResponderTerminate: () => preview(null),
     onPanResponderTerminationRequest: () => false,
   }), [position, preview, move, zoom]);
+  const pointerDrag = useWebPointerDrag(() => { origin.current = position; },
+    delta => preview({ x: Math.max(24, origin.current.x + delta.x / zoom), y: Math.max(40, origin.current.y + delta.y / zoom) }),
+    delta => { move({ x: Math.max(24, origin.current.x + delta.x / zoom), y: Math.max(40, origin.current.y + delta.y / zoom) }); preview(null); });
   const icon = node.kind === "condition" ? "GitFork" : node.kind === "retry" ? "RotateCcw" : node.kind === "legacy-delivery" ? "GitPullRequest" : stepIcons[node.step.stage];
-  return <View {...responder.panHandlers} style={{ position: "absolute", left: position.x, top: position.y,
+  return <View style={{ position: "absolute", left: position.x, top: position.y,
     width: tileSize, height: 146, zIndex: selected ? 4 : 2, opacity: node.step.enabled ? 1 : 0.5 }}>
     {entry && <View style={{ position: "absolute", top: -22, left: 25, flexDirection: "row", alignItems: "center", gap: 4 }}>
       <Icon name="Play" size={9} color={colors.muted} /><Text style={{ color: colors.muted, fontSize: 9, fontWeight: "600", letterSpacing: 1 }}>START</Text>
+      {addAtStart && <Pressable accessibilityRole="button" accessibilityLabel="Add node at start" onPress={addAtStart} hitSlop={4}
+        style={[focus, { width: 18, height: 18, marginLeft: 3, borderRadius: 9, backgroundColor: colors.panel, borderWidth: 1,
+          borderColor: colors.border, alignItems: "center", justifyContent: "center" }]}>
+        <Icon name="Plus" size={10} color={colors.accentText} />
+      </Pressable>}
     </View>}
-    <Pressable accessibilityRole="button" accessibilityLabel={`${connecting ? "Connect to" : "Select"} ${graphNodeLabel(node, kind)}, ${node.id}`}
-      accessibilityState={{ selected }} onPress={open}
+    <Pressable {...(Platform.OS === "web" ? pointerDrag : responder.panHandlers)} accessibilityRole="button" accessibilityLabel={`${connecting ? "Connect to" : "Select"} ${graphNodeLabel(node, kind)}, ${node.id}`}
+      accessibilityState={{ selected }} testID={`graph-node-face-${node.id}`}
+      onPress={() => { if (Platform.OS === "web" && pointerDrag.consumeDragClick()) return; open(); }}
       style={({ pressed }) => [focus, { width: tileSize, height: tileSize, borderRadius: 18, borderWidth: selected ? 2 : 1,
         borderColor: selected ? colors.accent : colors.border, backgroundColor: pressed ? colors.field : colors.panel,
-        alignItems: "center", justifyContent: "center", boxShadow: selected ? `0 0 0 4px ${colors.halo}` : "0 3px 8px #00000008" }]}>
+        alignItems: "center", justifyContent: "center", boxShadow: selected ? `0 0 0 4px ${colors.halo}` : "0 3px 8px #00000008" },
+        Platform.select({ web: { touchAction: "none" } as ViewStyle })]}>
       <Icon name={icon} size={34} color={selected ? colors.accentText : colors.text} />
       <View style={{ position: "absolute", top: 7, right: 7, opacity: selected ? 0.6 : 0.2 }}><Icon name="GripVertical" size={12} color={colors.muted} /></View>
       {!node.step.enabled && <Text style={{ position: "absolute", bottom: 7, color: colors.muted, fontSize: 9 }}>OFF</Text>}
@@ -108,8 +169,8 @@ function GraphCard({ node, position, kind, subtitle, selected, entry, zoom, conn
     </Pressable>
     {(["next", "failure"] as const).filter(port => port === "next" || selected || node.failure || node.kind === "condition" || node.kind === "retry").map(port =>
       <OutputPort key={port} node={node} port={port} zoom={zoom} active={connecting?.source === node.id && connecting.port === port}
-        press={() => port === "next" && !node.next && add ? add() : connect(port)}
-        start={() => connect(port)} drag={delta => dragConnection(port, delta)} finish={delta => finishConnection(port, delta)} />)}
+        press={() => connect(port)}
+        start={() => connect(port)} drag={delta => dragConnection(port, delta)} finish={(delta, point) => finishConnection(port, delta, point)} />)}
     <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${graphNodeLabel(node, kind)}`} onPress={open}
       style={[focus, { position: "absolute", top: tileSize + 10, left: -40, width: tileSize + 80, alignItems: "center", gap: 3 }]}>
       <Text numberOfLines={1} style={{ color: colors.text, fontSize: 12, fontWeight: "600", letterSpacing: -0.15 }}>{graphNodeLabel(node, kind)}</Text>
@@ -129,7 +190,7 @@ function curve(from: Point, to: Point): [number, number][] {
 
 export function GraphCanvas({ graph, kind, agents, workflows = [], selected, select, change, onAddNode, canvasHeight = 560 }: {
   graph: WorkflowGraph; kind: Workflow["kind"]; agents: Agent[]; workflows?: Workflow[]; selected: string | null;
-  select: (id: string | null) => void; change: (graph: WorkflowGraph) => void; onAddNode?: (after?: string) => void; canvasHeight?: number;
+  select: (id: string | null) => void; change: (graph: WorkflowGraph) => void; onAddNode?: (after?: string, atStart?: boolean) => void; canvasHeight?: number;
 }) {
   const { colors, styles } = useWorkflowTheme();
   const [viewport, setViewport] = useState(700);
@@ -167,7 +228,7 @@ export function GraphCanvas({ graph, kind, agents, workflows = [], selected, sel
   const issue = graphIssue(graph);
   const connect = (value: Connection) => { setConnection(value); setEdge(undefined); setMenu(false); };
   const link = (value: Connection, target: string) => {
-    change({ ...graph, nodes: graph.nodes.map(node => node.id === value.source ? { ...node, [value.port]: target } : node) });
+    change(connectGraphNodes(graph, value.source, value.port, target));
     setConnection(undefined); setEndpoint(undefined); setEdge(value);
   };
   const open = (node: GraphNode) => {
@@ -177,11 +238,11 @@ export function GraphCanvas({ graph, kind, agents, workflows = [], selected, sel
   };
   const connectionPoint = (index: number, port: Connection["port"], delta: Point = { x: 0, y: 0 }) =>
     ({ x: positions[index].x + tileSize + delta.x, y: positions[index].y + outputY(port) + delta.y });
-  const finishConnection = (index: number, port: Connection["port"], delta: Point) => {
+  const finishConnection = (index: number, port: Connection["port"], delta: Point, screenPoint?: Point) => {
     const end = connectionPoint(index, port, delta);
-    const target = graph.nodes.find((node, targetIndex) => node.id !== graph.nodes[index].id
-      && end.x >= positions[targetIndex].x - 20 && end.x <= positions[targetIndex].x + tileSize + 12
-      && end.y >= positions[targetIndex].y - 12 && end.y <= positions[targetIndex].y + tileSize + 12);
+    const hit = Platform.OS === "web" && screenPoint ? globalThis.document.elementFromPoint(screenPoint.x, screenPoint.y)
+      ?.closest("[data-testid^='graph-node-face-']")?.getAttribute("data-testid")?.slice("graph-node-face-".length) : undefined;
+    const target = graph.nodes.find(node => node.id === hit) ?? graphConnectionTarget(graph.nodes, positions, graph.nodes[index].id, end, tileSize);
     if (target) link({ source: graph.nodes[index].id, port }, target.id);
     setEndpoint(undefined);
   };
@@ -267,7 +328,8 @@ export function GraphCanvas({ graph, kind, agents, workflows = [], selected, sel
                 move={position => change({ ...graph, nodes: graph.nodes.map(item => item.id === node.id ? { ...item, position } : item) })}
                 connect={port => connect({ source: node.id, port })}
                 dragConnection={(port, delta) => setEndpoint(connectionPoint(index, port, delta))}
-                finishConnection={(port, delta) => finishConnection(index, port, delta)} add={onAddNode ? () => { setConnection(undefined); setEndpoint(undefined); setEdge(undefined); onAddNode(node.id); } : undefined} />;
+                finishConnection={(port, delta, point) => finishConnection(index, port, delta, point)}
+                addAtStart={onAddNode && graph.entry === node.id ? () => { setConnection(undefined); setEndpoint(undefined); setEdge(undefined); onAddNode(undefined, true); } : undefined} />;
             })}
           </View>
         </View>

@@ -18,8 +18,9 @@ import { integrationDefaultVisible } from "../shared/integration-defaults";
 
 export type WorkspaceTarget = { id: string; projectId: string; directory: string; name: string };
 
-export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved, launched, scheduled, initialSchedule, scheduleByDefault, cancel }: {
+export function RunSetup({ catalog, initialWorkflow, initialInput, workspace, hostId, unsaved, launched, scheduled, initialSchedule, scheduleByDefault, cancel }: {
   catalog: Catalog; initialWorkflow?: string; workspace?: WorkspaceTarget; hostId: string; unsaved: boolean;
+  initialInput?: RunInput;
   launched: (run: Status) => void; scheduled: () => void; initialSchedule?: Schedule; scheduleByDefault?: boolean; cancel: () => void;
 }) {
   const { colors, styles } = useWorkflowTheme();
@@ -30,16 +31,17 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
   const [scheduleName, setScheduleName] = useState(initialSchedule?.name ?? "");
   const integrations = useSettings(integrationSettings);
   const { credentials } = useIntegrationCredentials();
-  const [targetKind, setTargetKind] = useState<RunInput["target"]["kind"]>(initialSchedule?.target.kind ?? (workspace ? "workspace" : "project"));
-  const [checkoutMode, setCheckoutMode] = useState<RunInput["checkoutMode"]>(initialSchedule?.checkoutMode ?? "worktree");
-  const [projectId, setProjectId] = useState(initialSchedule?.target.kind === "project" ? initialSchedule.target.projectId : "");
-  const [directory, setDirectory] = useState(initialSchedule?.target.kind === "directory" ? initialSchedule.target.path : "");
-  const [selected, select] = useState(initialSchedule?.workflowId ?? initialWorkflow);
+  const [targetKind, setTargetKind] = useState<RunInput["target"]["kind"]>(initialSchedule?.target.kind ?? initialInput?.target.kind ?? (workspace ? "workspace" : "project"));
+  const [checkoutMode, setCheckoutMode] = useState<RunInput["checkoutMode"]>(initialSchedule?.checkoutMode ?? initialInput?.checkoutMode ?? "worktree");
+  const [projectId, setProjectId] = useState(initialSchedule?.target.kind === "project" ? initialSchedule.target.projectId : initialInput?.target.kind === "project" ? initialInput.target.projectId : "");
+  const [workspaceTargetId] = useState(initialInput?.target.kind === "workspace" ? initialInput.target.workspaceId : workspace?.id);
+  const [directory, setDirectory] = useState(initialSchedule?.target.kind === "directory" ? initialSchedule.target.path : initialInput?.target.kind === "directory" ? initialInput.target.path : "");
+  const [selected, select] = useState(initialSchedule?.workflowId ?? initialInput?.workflowId ?? initialWorkflow);
   const [showHidden, setShowHidden] = useState(Boolean(initialSchedule));
   const [showDelivery, setShowDelivery] = useState(false);
-  const [input, setInput] = useState({ objective: initialSchedule?.objective ?? "", title: initialSchedule?.title ?? "", remote: initialSchedule?.remote ?? "origin", jobs: initialSchedule?.jobs?.join("\n") ?? "", wait: String(initialSchedule?.waitMinutes ?? 30) });
-  const [parameters, setParameters] = useState<InputValues>(initialSchedule?.parameters ?? {});
-  const [overrides, setOverrides] = useState<Record<string, AgentConfig[]>>(initialSchedule ? { [initialSchedule.workflowId]: initialSchedule.agentOverrides ?? [] } : {});
+  const [input, setInput] = useState({ objective: initialSchedule?.objective ?? initialInput?.objective ?? "", title: initialSchedule?.title ?? initialInput?.title ?? "", remote: initialSchedule?.remote ?? initialInput?.remote ?? "origin", jobs: initialSchedule?.jobs?.join("\n") ?? initialInput?.jobs.join("\n") ?? "", wait: String(initialSchedule?.waitMinutes ?? initialInput?.waitMinutes ?? 30) });
+  const [parameters, setParameters] = useState<InputValues>(initialSchedule?.parameters ?? initialInput?.parameters ?? {});
+  const [overrides, setOverrides] = useState<Record<string, AgentConfig[]>>(initialSchedule ? { [initialSchedule.workflowId]: initialSchedule.agentOverrides ?? [] } : initialInput ? { [initialInput.workflowId]: initialInput.agentOverrides ?? [] } : {});
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
   const [error, setError] = useState("");
@@ -86,7 +88,7 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
   const runOverrides = (overrides[workflow?.id ?? ""] ?? []).filter(config => agents.some(agent => agent.id === config.id));
   const cwd = targetKind === "directory" ? directory.trim() : targetKind === "workspace" ? workspace?.directory : projectDirectory;
   let target: RunInput["target"] | undefined;
-  if (targetKind === "workspace" && workspace) target = { kind: "workspace", workspaceId: workspace.id };
+  if (targetKind === "workspace" && workspaceTargetId) target = { kind: "workspace", workspaceId: workspaceTargetId };
   if (targetKind === "project" && projectId) target = { kind: "project", projectId };
   if (targetKind === "directory" && directory.trim()) target = { kind: "directory", path: directory };
 
@@ -141,7 +143,7 @@ export function RunSetup({ catalog, initialWorkflow, workspace, hostId, unsaved,
         <Action label="Directory" active={targetKind === "directory"} icon="Folder" onPress={() => setTargetKind("directory")} />
       </View>
       {targetKind === "project" && <ProjectChoices hostId={hostId} value={projectId} choose={setProjectId} />}
-      {targetKind === "workspace" && workspace && <Text style={styles.muted}>{workspace.name}</Text>}
+      {targetKind === "workspace" && <Text style={styles.muted}>{workspace?.id === workspaceTargetId ? workspace?.name : "Saved workspace"}</Text>}
       {targetKind === "directory" ? <>
         <Field label="Directory path" placeholder="/path/to/directory" hint="Enter an absolute path on the Paseo host."
           value={directory} edit={setDirectory} />

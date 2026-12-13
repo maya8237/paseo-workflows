@@ -121,7 +121,14 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
     throw new Error("Paseo did not update in time.");
   }
   await waitFor(() => snapshots[0]);
-  const initial = (await call("read_catalog")).structuredContent as CatalogSnapshot;
+  const catalogRead = (await call("read_catalog")).structuredContent as CatalogSnapshot & { templates: CatalogSnapshot["values"]["workflows"] };
+  const initial = catalogRead;
+  const fetchStarter = catalogRead.templates.find(item => item.name === "Default with Fetch");
+  assert.ok(fetchStarter);
+  assert.deepEqual(fetchStarter.steps.map(item => item.stage), ["fetch", "call"]);
+  assert.equal(fetchStarter.steps[0].agentId, "fetcher");
+  assert.equal(fetchStarter.steps[1].targetWorkflowId, "default");
+  assert.equal(fetchStarter.inputs?.find(input => input.id === "item")?.required, true);
   assert.equal(initial.values.workflows[0].name, "Existing Default");
 
   const repo = join(home, "repo");
@@ -173,6 +180,18 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
   });
   assert.equal(broken.isError, true);
   assert.equal(((await call("read_catalog")).structuredContent as CatalogSnapshot).revision, active.revision);
+  const editTool = injected!.tools.find(item => item.name === "paseo_workflows_edit_catalog")!;
+  assert.equal(editTool.input.safeParse({ revision: active.revision,
+    operations: [{ op: "delete_skill", id: "example-skill" }] }).success, true);
+  assert.equal(editTool.input.safeParse({ revision: active.revision,
+    operations: [{ op: "delete_skill", skillId: "example-skill" }] }).success, false);
+  const deleteUnusedSkill = await call("edit_catalog", { revision: active.revision, operations: [
+    { op: "upsert_agent", agent: { ...active.values.agents.find(item => item.id === "example-agent")!, skills: [] } },
+    { op: "delete_skill", id: "example-skill" },
+  ] });
+  assert.equal(deleteUnusedSkill.isError, undefined, deleteUnusedSkill.text);
+  const afterDelete = deleteUnusedSkill.structuredContent as CatalogSnapshot;
+  assert.equal(afterDelete.values.skills.some(item => item.id === "example-skill"), false);
   const target = { kind: "directory", path: repo };
   const trial = await call("execute_step", { workflowId: "test-workflow", check, target });
   assert.equal(trial.isError, undefined, trial.text);
@@ -188,9 +207,9 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
     const state = (run.structuredContent as { selected: { phase: string } }).selected.phase;
     return state === "succeeded" ? state : undefined;
   });
-  const changed: Catalog = { ...active.values, skills: active.values.skills.map(skill =>
+  const changed: Catalog = { ...afterDelete.values, skills: afterDelete.values.skills.map(skill =>
     ({ ...skill, name: "Edited in the UI" })) };
-  const manual = await registered.get("catalog.save")!({ revision: active.revision, values: changed }, context) as CatalogSnapshot;
+  const manual = await registered.get("catalog.save")!({ revision: afterDelete.revision, values: changed }, context) as CatalogSnapshot;
   assert.equal(((await call("read_catalog")).structuredContent as CatalogSnapshot).revision, manual.revision);
   const waiting = await call("edit_catalog", { revision: manual.revision, operations: [
     { op: "upsert_step", workflowId: "test-workflow", step: { stage: "check", enabled: true,

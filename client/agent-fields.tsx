@@ -37,17 +37,23 @@ export function AgentFields({ value, edit, skills, cwd }: {
   }, [paseo, cwd, revision]);
 
   const slash = value.provider.indexOf("/");
-  const providerId = slash < 0 ? value.provider : value.provider.slice(0, slash);
+  const configuredProviderId = slash < 0 ? value.provider : value.provider.slice(0, slash);
+  const defaultProvider = providers.find(item => item.enabled && item.status === "ready")
+    ?? providers.find(item => item.enabled);
+  const providerId = configuredProviderId === "paseo-default" ? defaultProvider?.provider ?? "" : configuredProviderId;
   const modelId = slash < 0 ? "" : value.provider.slice(slash + 1);
   const provider = providers.find(item => item.provider === providerId);
-  const providerOptions = keepChoice(providers.map(item => ({
+  const providerOptions = [{ value: "paseo-default", label: "Paseo default" }, ...providers.map(item => ({
     value: item.provider, label: item.label ?? item.provider,
-  })), providerId);
+  }))];
   const models = (provider?.models ?? []).filter(model => model.isSelectable !== false).map(model => ({
     value: model.id.startsWith(`${providerId}/`) ? model.id.slice(providerId.length + 1) : model.id,
     label: model.label,
   }));
-  const mode = provider?.modes?.find(item => item.id === value.mode);
+  const requestedModeId = provider?.provider === "claude" && value.mode === "read-only"
+    ? provider.defaultModeId ?? "" : value.mode;
+  const modeId = provider && !provider.modes?.some(item => item.id === requestedModeId) ? "" : requestedModeId;
+  const mode = provider?.modes?.find(item => item.id === modeId);
   const modes = (provider?.modes ?? []).map(item => ({ value: item.id, label: item.label }));
   const modeOptions = providerId === "codex" ? keepChoice(modes, "read-only", "Read-only") : modes;
 
@@ -59,19 +65,21 @@ export function AgentFields({ value, edit, skills, cwd }: {
         <Text style={styles.muted}>{problem}</Text>
         <Action label="Retry" quiet onPress={() => retry(count => count + 1)} />
       </View>}
-      <CompactSelect label="Provider" value={providerId} disabled={!providerOptions.length}
-        options={providerOptions} onValueChange={id => edit({ ...value, provider: id, mode: "" })}
+      <CompactSelect label="Provider" value={configuredProviderId} disabled={!providerOptions.length}
+        options={keepChoice(providerOptions, configuredProviderId)} onValueChange={id => edit({ ...value, provider: id, mode: "" })}
         hint={provider?.status === "error" || provider?.status === "unavailable"
-          ? "This provider is currently unavailable on the Paseo host." : "Use a provider configured on this Paseo host."} />
+          ? "This provider is currently unavailable on the Paseo host." : configuredProviderId === "paseo-default"
+            ? `Uses the first enabled, ready provider in Paseo’s provider order${defaultProvider ? ` (${defaultProvider.label ?? defaultProvider.provider})` : ""}.`
+            : "Use a provider configured on this Paseo host."} />
       <CompactSelect label="Model" value={modelId}
         options={[{ value: "", label: "Provider default" }, ...keepChoice(models, modelId)]}
         disabled={!models.length && !modelId}
         onValueChange={model => edit({ ...value, provider: model ? `${providerId}/${model}` : providerId })} />
-      <CompactSelect label="Mode" value={value.mode}
-        options={[{ value: "", label: "Provider default" }, ...keepChoice(modeOptions, value.mode)]}
-        disabled={!modeOptions.length && !value.mode}
+      <CompactSelect label="Mode" value={modeId}
+        options={[{ value: "", label: "Provider default" }, ...keepChoice(modeOptions, modeId)]}
+        disabled={!modeOptions.length && !modeId}
         onValueChange={modeId => edit({ ...value, mode: modeId })}
-        hint={providerId === "codex" && value.mode === "read-only"
+        hint={providerId === "codex" && modeId === "read-only"
           ? "Uses the Codex read-only sandbox." : mode?.description ?? "Controls how the agent can use tools and edit files."} />
     </View>
     <Field label="Agent instructions" value={value.instructions} edit={instructions => edit({ ...value, instructions })} multiline

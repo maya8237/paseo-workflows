@@ -15,12 +15,14 @@ import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
 import { integrationSettings } from "../shared/integrations";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
+import type { RunInput } from "../shared/workflow";
 import { useIntegrationCredentials } from "./integrations";
 
 type Tab = "Runs" | "Editor" | "Library";
 const tabs = { Runs: "List", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
 const templateNames: Record<WorkflowTemplate, string> = {
-  empty: "New empty workflow", default: "New default workflow", git: "Git Repair", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
+  empty: "New empty workflow", default: "New default workflow", "fetch-default": "Default with Fetch",
+  git: "Git Repair", gitlab: "GitLab MR Repair", github: "GitHub PR Repair",
 };
 
 export function WorkflowPanel({ workspaceId, navigation, host }: {
@@ -50,6 +52,7 @@ function Workbench({ workspace, hostId, openAgent }: {
   const [editingSchedule, setEditingSchedule] = useState<Schedule>();
   const [scheduleByDefault, setScheduleByDefault] = useState(false);
   const [initialWorkflow, setInitialWorkflow] = useState<string>();
+  const [initialRunInput, setInitialRunInput] = useState<RunInput>();
   const [runId, setRunId] = useState<string>();
   const saving = useRef(false);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -98,6 +101,7 @@ function Workbench({ workspace, hostId, openAgent }: {
   };
   const setup = () => {
     setEditingSchedule(undefined);
+    setInitialRunInput(undefined);
     setScheduleByDefault(false);
     setInitialWorkflow(tab === "Editor" ? selectedWorkflow?.id : undefined);
     setTab("Runs");
@@ -156,9 +160,10 @@ function Workbench({ workspace, hostId, openAgent }: {
           <Action label="New workflow" icon="Plus" active={adding} onPress={() => setAdding(value => !value)} />
         </View>
         {adding && <View style={[styles.row, { alignSelf: "flex-end" }]}>
-          <Text style={styles.muted}>Templates are starting points. Empty has no steps; Default builds code; Git Repair delivers changes and repairs CI using your Git remote.</Text>
+          <Text style={styles.muted}>Templates are starting points. Empty has no steps; Default builds code; Default with Fetch fetches an item, then calls Default; Git Repair delivers changes and repairs CI.</Text>
           <Action label="Add Empty workflow" icon="Plus" onPress={() => add("empty")} />
           <Action label="Add Default workflow" icon="Workflow" onPress={() => add("default")} />
+          <Action label="Add Default with Fetch" icon="Download" onPress={() => add("fetch-default")} />
           <Action label="Add Git Repair workflow" icon="GitPullRequest" onPress={() => add("git")} />
         </View>}
         {selectedWorkflow ? <>
@@ -173,13 +178,14 @@ function Workbench({ workspace, hostId, openAgent }: {
       </>}
       {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} wide={width >= 800} />}
       {tab === "Runs" && (newRun ? library && <RunSetup catalog={library} hostId={hostId} workspace={workspace}
-        initialWorkflow={initialWorkflow} initialSchedule={editingSchedule} scheduleByDefault={scheduleByDefault} unsaved={Boolean(draft)}
+        initialWorkflow={initialWorkflow} initialInput={initialRunInput} initialSchedule={editingSchedule} scheduleByDefault={scheduleByDefault} unsaved={Boolean(draft)}
         scheduled={() => setNewRun(false)}
-        launched={run => { setRunId(run.id); setNewRun(false); }} cancel={() => setNewRun(false)} />
+        launched={run => { setRunId(run.id); setNewRun(false); setInitialRunInput(undefined); }} cancel={() => { setNewRun(false); setInitialRunInput(undefined); }} />
         : <>
           <View style={styles.stack}>
             <Text accessibilityRole="header" style={styles.heading}>Run activity</Text>
-            <Runs runId={runId} choose={setRunId} openAgent={openAgent} newRun={setup} wide={width >= 785} />
+            <Runs runId={runId} choose={setRunId} openAgent={openAgent} newRun={setup}
+              rerun={input => { setInitialRunInput(input); setInitialWorkflow(input.workflowId); setEditingSchedule(undefined); setScheduleByDefault(false); setNewRun(true); }} wide={width >= 785} />
           </View>
           {library && <View style={{ borderTopWidth: 1, borderColor: colors.border, paddingTop: 20, marginTop: 8 }}>
             <Schedules catalog={library} viewRun={setRunId}

@@ -55,6 +55,9 @@ function nativeAgent(run: (prompt: string, cwd: string) => Promise<string>) {
   let listener: ((entry: { event: PaseoAgentTimelineEvent["event"] }) => void) | undefined;
   const context = {
     paseo: {
+      providers: { listModels: async () => ({ models: [
+        { id: "test", provider: "codex", label: "Test", isDefault: true },
+      ] }) },
       workspaces: {
         create: async ({ source }: { source: { path: string } }) => ({
           directory: source.path,

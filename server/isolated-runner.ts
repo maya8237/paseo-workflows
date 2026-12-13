@@ -3,8 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { workflowNodes, type Stage, type Workflow } from "../shared/builder";
-import { fetchedReference, type FetchedReference } from "../shared/workflow";
+import { type FetchedReference } from "../shared/workflow";
 import { gitWithEnv } from "./git";
+import { parseFetchedReference } from "./fetched-reference";
 
 type DefaultHooks = {
   signal: AbortSignal;
@@ -48,7 +49,7 @@ export async function runDefault(cwd: string, workflow: Workflow, objective: str
       if (await tree() !== before) throw new WorkflowInvariantError("The fetcher changed the checkout.");
       if (Buffer.byteLength(result) > 32000) throw new Error("Fetched context exceeds 32 KB.");
       let reference: FetchedReference;
-      try { reference = fetchedReference.parse(JSON.parse(result.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""))); }
+      try { reference = parseFetchedReference(result); }
       catch { throw new Error("The fetcher must return JSON with source, id, and description. No matching item stops the workflow."); }
       h.fetched?.(reference);
     }

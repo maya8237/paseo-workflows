@@ -75,6 +75,17 @@ test("legacy customized defaults stay user-made and generic agent seeding runs o
   assert.equal(collision.agents.find(item => item.id === "fetcher")?.instructions, "User owned");
 });
 
+test("stock Codex agents migrate to Paseo default while explicit choices remain intact", () => {
+  const stock = defaultAgents.map(agent => ({ ...agent, provider: "codex" }));
+  const customized = { ...stock[0], provider: "codex/o3", instructions: "Keep my explicit model." };
+  const bypassMode = { ...stock[1], provider: "claude/sonnet", mode: "bypassPermissions" };
+  const migrated = seedGenericAgents({ ...catalog(), agents: [...stock, customized, bypassMode], genericAgentsSeeded: true });
+  assert.equal(migrated.agents.find(agent => agent.id === "planner")?.provider, "paseo-default");
+  assert.equal(migrated.agents.find(agent => agent.id === "planner")?.mode, "read-only");
+  assert.equal(migrated.agents.find(agent => agent.instructions === "Keep my explicit model.")?.provider, "codex/o3");
+  assert.equal(migrated.agents.find(agent => agent.mode === "bypassPermissions")?.provider, "claude/sonnet");
+});
+
 
 test("loading a customized legacy Default does not turn automatic routing on", () => {
   const values = catalog();

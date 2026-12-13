@@ -44,9 +44,23 @@ const summary = z.object({
   step: z.string().optional(),
 });
 export type RunSummary = z.infer<typeof summary>;
+export const runInput = z.object({
+  target,
+  checkoutMode: checkoutMode.default("worktree"),
+  workflowId: z.string().min(1).max(80),
+  parameters: inputValues.optional(),
+  objective: z.string().trim().max(16000),
+  title: z.string().trim().max(250).default(""),
+  remote: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
+  jobs: z.array(z.string().min(1)).max(200),
+  waitMinutes: z.number().int().min(1).max(1440),
+  agentOverrides: z.array(agentConfig).max(100).optional(),
+});
+export type RunInput = z.infer<typeof runInput>;
 export const isPausedRun = (run: Pick<RunSummary, "phase">) => run.phase === "agent_stopped" || run.phase === "agent_failed";
 export const isActiveRun = (run: Pick<RunSummary, "phase">) => run.phase === "running" || run.phase === "approval" || run.phase === "stopping" || isPausedRun(run);
 export const status = summary.extend({
+  rerunInput: runInput.optional(),
   references: z.array(fetchedReference).max(20).optional(),
   messages: z.array(z.string()),
   events: z.array(runEvent).default([]),
@@ -64,19 +78,6 @@ export const status = summary.extend({
 });
 export type Status = z.infer<typeof status>;
 
-export const runInput = z.object({
-  target,
-  checkoutMode: checkoutMode.default("worktree"),
-  workflowId: z.string().min(1).max(80),
-  parameters: inputValues.optional(),
-  objective: z.string().trim().max(16000),
-  title: z.string().trim().max(250).default(""),
-  remote: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/),
-  jobs: z.array(z.string().min(1)).max(200),
-  waitMinutes: z.number().int().min(1).max(1440),
-  agentOverrides: z.array(agentConfig).max(100).optional(),
-});
-export type RunInput = z.infer<typeof runInput>;
 export type DeliveryOptions = Pick<RunInput, "title" | "remote" | "jobs" | "waitMinutes"> & {
   commitMessage: string;
   commit: boolean;

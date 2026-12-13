@@ -183,6 +183,7 @@ export function workflowTools(deps: ToolDeps) {
           templates: [
             template("empty", "my-workflow", "Empty"),
             template("default", "my-workflow", "Default"),
+            template("fetch-default", "my-workflow", "Default with Fetch"),
             template("git", "my-workflow", "Git Repair"),
           ],
         },

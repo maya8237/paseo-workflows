@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Linking, Pressable, Text, View } from "react-native";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { approvePush, isActiveRun, isPausedRun, read, resume, stop, type RunFeed, type RunSummary, type Status } from "../shared/workflow";
+import { approvePush, isActiveRun, isPausedRun, read, resume, start, stop, type RunFeed, type RunInput, type RunSummary, type Status } from "../shared/workflow";
 import { AgentChats } from "./run-agents";
 import { elapsedTime, RunActivity, RunJobs } from "./run-activity";
 import { Action, Section } from "./controls";
@@ -65,17 +65,19 @@ function RunList({ runs, selected, choose }: {
   </View>;
 }
 
-export function Runs({ runId, choose, openAgent, newRun, wide }: {
-  runId?: string; choose: (id: string) => void; openAgent?: (id: string) => void; newRun: () => void; wide: boolean;
+export function Runs({ runId, choose, openAgent, newRun, rerun, wide }: {
+  runId?: string; choose: (id: string) => void; openAgent?: (id: string) => void; newRun: () => void; rerun: (input: RunInput) => void; wide: boolean;
 }) {
   const { colors, styles } = useWorkflowTheme();
   const readRuns = useRpc(read);
   const stopRun = useRpc(stop);
   const resumeRun = useRpc(resume);
+  const startRun = useRpc(start);
   const approve = useRpc(approvePush);
   const [feed, setFeed] = useState<RunFeed | null>(null);
   const [error, setError] = useState("");
   const [stopping, setStopping] = useState(false);
+  const [rerunning, setRerunning] = useState(false);
   const [refreshKey, refresh] = useState(0);
   useEffect(() => {
     let disposed = false;
@@ -121,6 +123,20 @@ export function Runs({ runId, choose, openAgent, newRun, wide }: {
     catch (problem) { setError(String(problem)); }
     finally { setStopping(false); }
   };
+  const rerunSame = async () => {
+    if (!run?.rerunInput || rerunning) return;
+    setRerunning(true);
+    setError("");
+    try {
+      const next = await startRun(run.rerunInput);
+      choose(next.id);
+      refresh(key => key + 1);
+    } catch (problem) {
+      setError(String(problem));
+    } finally {
+      setRerunning(false);
+    }
+  };
   const link = (url: string) => {
     if (/^https:\/\//i.test(url)) void Linking.openURL(url).catch(problem => setError(String(problem)));
   };
@@ -153,6 +169,10 @@ export function Runs({ runId, choose, openAgent, newRun, wide }: {
             {run.mergeRequestUrl && <Action label={/^https:\/\/github\.com\//i.test(run.mergeRequestUrl) ? "Open pull request" : "Open merge request"}
               icon="GitPullRequest" onPress={() => link(run.mergeRequestUrl!)} />}
             {run.pipelineUrl && <Action label="Open CI run" icon="ExternalLink" onPress={() => link(run.pipelineUrl!)} />}
+            {run.rerunInput && <Action label={rerunning ? "Starting rerun…" : "Rerun with same inputs"}
+              icon="RotateCcw" disabled={rerunning} onPress={() => void rerunSame()} />}
+            {run.rerunInput && <Action label="Rerun with changes" icon="Pencil" disabled={rerunning}
+              onPress={() => rerun(run.rerunInput!)} />}
             {isActiveRun(run) && <Action label="Stop run" icon="Square" disabled={stopping || run.phase === "stopping"}
               onPress={() => void updateSelected("stop")} />}
             {run.phase === "approval" && <Action label="Approve push" icon="ShieldCheck" primary disabled={stopping}

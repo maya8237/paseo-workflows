@@ -12,7 +12,7 @@ import { integrationSettings } from "../shared/integrations";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { useIntegrationCredentials } from "./integrations";
 
-const workflowTypes = { empty: "Empty", default: "Default", git: "Git Repair" } as const;
+const workflowTypes = { empty: "Empty", default: "Default", "fetch-default": "Default with Fetch", git: "Git Repair" } as const;
 type WorkflowForm = { action: "add"; kind: WorkflowTemplate; name: string }
   | { action: "edit"; revision: string; workflow: Workflow; dirty: boolean };
 

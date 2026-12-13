@@ -11,6 +11,7 @@ const workflowSeeds = {
 };
 const legacyDefault = { ...workflowSeeds.default, steps: workflowSeeds.default.steps.map(step => step.stage === "call"
   ? { ...step, routes: { github: "github-pr-repair", gitlab: "gitlab-mr-repair" } } : step) };
+const previousDefaultAgents = defaultAgents.map(agent => ({ ...agent, provider: "codex" }));
 // Canonical keys keep comparisons independent of object construction order.
 function content(value: unknown): string {
   return JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
@@ -55,6 +56,15 @@ export function markCustomizedDefaults(before: Catalog, after: Catalog): Catalog
 
 export function seedGenericAgents(catalog: Catalog): Catalog {
   catalog = seedGitRepair(catalog);
+  // Stock agents from earlier releases were hardcoded to Codex. Upgrade only exact stock
+  // definitions; a user's provider, mode, or other edits remain theirs.
+  catalog = { ...catalog, agents: catalog.agents.map(agent => {
+    if (agent.customized) return agent;
+    const previous = previousDefaultAgents.find(item => item.id === agent.id);
+    return previous && content(agent) === content(previous)
+      ? { ...agent, provider: "paseo-default" }
+      : agent;
+  }) };
   if (catalog.genericAgentsSeeded) return catalog;
   const fetcher = defaultAgents.find(agent => agent.id === "fetcher");
   const missing = fetcher && !catalog.agents.some(entry => entry.id === fetcher.id) && catalog.agents.length < 100;

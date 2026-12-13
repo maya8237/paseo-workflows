@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { graphClipboard, readGraphClipboard, pasteGraphNodes, removeGraphNodes, linearGraphOrder, moveGraphNode } from "../shared/graph-edit";
+import { connectGraphNodes, graphClipboard, graphConnectionTarget, readGraphClipboard, pasteGraphNodes, removeGraphNodes, linearGraphOrder, moveGraphNode } from "../shared/graph-edit";
 import { graphIssue, type GraphNode, type WorkflowGraph } from "../shared/graph";
 
 const node = (id: string, next: string | null = null): GraphNode => ({ id, name: id, kind: "step", next,
@@ -62,6 +62,24 @@ test("moving a node rewires actual execution order and rejects ambiguous branche
   graph.nodes[0].failure = "c";
   assert.equal(linearGraphOrder(graph), undefined);
   assert.throws(() => moveGraphNode(graph, "b", 1), /connections/);
+});
+
+test("connection drag resolves the node under the dropped endpoint and never links to its source", () => {
+  const nodes = [node("source"), node("target"), node("other")];
+  const positions = [{ x: 30, y: 40 }, { x: 220, y: 130 }, { x: 420, y: 130 }];
+  assert.equal(graphConnectionTarget(nodes, positions, "source", { x: 250, y: 160 }), nodes[1]);
+  assert.equal(graphConnectionTarget(nodes, positions, "source", { x: 50, y: 60 }), undefined,
+    "Dropping back on the source must not create a self-link.");
+  assert.equal(graphConnectionTarget(nodes, positions, "source", { x: 350, y: 160 }), undefined,
+    "A drop outside all node hit regions must leave the connection unlinked.");
+});
+
+test("activating an output port can replace an existing connection", () => {
+  const graph = linear();
+  const updated = connectGraphNodes(graph, "a", "next", "c");
+  assert.equal(updated.nodes.find(item => item.id === "a")?.next, "c");
+  assert.equal(graph.nodes.find(item => item.id === "a")?.next, "b", "Editing a connection must not mutate the source graph.");
+  assert.equal(connectGraphNodes(graph, "a", "failure", "c").nodes[0].failure, "c");
 });
 
 test("malformed and empty clipboard data fail safely without changing the graph", () => {

@@ -30,12 +30,15 @@ async function fixture(t: TestContext, workflows: Workflow[], onAgent?: (prompt:
   const runs = createWorkflowRuns(createRunHistory(home));
   let count = 0;
   const prompts: { title: string; prompt: string }[] = [];
-  const context = { paseo: { workspaces: { create: async ({ source }: { source: { path: string } }) => ({ directory: source.path,
+  const workspaceCreations: { source: { path: string }; background?: boolean }[] = [];
+  const context = { paseo: { providers: { listModels: async () => ({ models: [
+    { id: "test", provider: "codex", label: "Test", isDefault: true },
+  ] }) }, workspaces: { create: async (options: { source: { path: string }; background?: boolean }) => { workspaceCreations.push(options); return ({ directory: options.source.path,
     agents: { create: async ({ title }: { title: string }) => ({ id: `agent-${++count}`, archive: async () => {},
       timeline: { subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }) },
-      run: async (prompt: string) => { prompts.push({ title, prompt }); return { status: "idle", lastMessage: await onAgent?.(prompt, title, source.path) ?? "APPROVE\nDone.", final: null, error: null }; },
+      run: async (prompt: string) => { prompts.push({ title, prompt }); return { status: "idle", lastMessage: await onAgent?.(prompt, title, options.source.path) ?? "APPROVE\nDone.", final: null, error: null }; },
     }) },
-  }) } } } as unknown as PluginHandlerContext;
+  }); } } } } as unknown as PluginHandlerContext;
   t.after(async () => { await runs.dispose(); await rm(home, { recursive: true, force: true }); });
   const input = runInput.parse({ workflowId: workflows[0].id, objective: "Run graph QA", target: { kind: "directory", path: repo }, checkoutMode: "current", remote: "origin", jobs: [], waitMinutes: 1 });
   const wait = async (id: string) => {
@@ -47,7 +50,7 @@ async function fixture(t: TestContext, workflows: Workflow[], onAgent?: (prompt:
     throw new Error("Graph did not finish.");
   };
   const start = async () => wait((await runs.start(input, catalog, context, { github: false, gitlab: false })).id);
-  return { repo, home, catalog, context, runs, input, start, wait, prompts, g };
+  return { repo, home, catalog, context, runs, input, start, wait, prompts, workspaceCreations, g };
 }
 
 function succeeded(result: Status) { assert.equal(result.phase, "succeeded", result.messages.join("\n")); }
@@ -91,6 +94,8 @@ test("repeated fetch and plan nodes retain node identities, distinct configs, an
   const result = await f.start(); succeeded(result);
   assert.deepEqual(result.references?.map(ref => [ref.nodeId, ref.id]), [["first", "PROJ-1"], ["second", "PROJ-2"]]);
   assert.deepEqual(result.agents.map(agent => agent.nodeId), ["first", "second", "plan"]);
+  assert.ok(f.workspaceCreations.length > 0);
+  assert.ok(f.workspaceCreations.every(workspace => workspace.background === false));
 });
 
 test("stopped graph resumes its saved node after reload without replaying earlier commands", async t => {
@@ -103,6 +108,7 @@ test("stopped graph resumes its saved node after reload without replaying earlie
   await f.runs.dispose();
   await writeFile(join(f.repo, "allow"), "yes");
   const restarted = createWorkflowRuns(createRunHistory(f.home)); t.after(() => restarted.dispose());
+  assert.deepEqual((await restarted.read(started.id)).selected?.rerunInput, runInput.parse({ ...f.input, parameters: {} }));
   await restarted.resume(started.id, f.catalog, f.context, { github: false, gitlab: false });
   let result: Status | null = null;
   for (let index = 0; index < 500; index++) { result = (await restarted.read(started.id)).selected; if (result?.finishedAt) break; await pause(10); }

@@ -267,6 +267,7 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
   const [nodeQuery, setNodeQuery] = useState("");
   const [selected, select] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [addingAtStart, setAddingAtStart] = useState(false);
   const [deliveryStep, setDeliveryStep] = useState(0);
   const [projectScope, setProjectScope] = useState(Boolean(workflow.projectId));
   const nodes = workflowNodes(workflow);
@@ -304,23 +305,25 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
     {
       const graph = workflow.graph;
       const id = graphNodeId(graph.nodes);
-      const previous = graph.nodes.find(node => node.id === selected) ?? graph.nodes.find(node => !node.next && !node.failure && node.kind === "step");
-      const node: GraphNode = { id, name, kind: "step", step: { ...proposed, enabled: true }, next: previous?.next ?? null };
-      edit({ ...workflow, graph: { entry: graph.entry ?? id,
-        nodes: [...graph.nodes.map(node => node.id === previous?.id ? { ...node, next: id } : node), node] } });
+      const previous = addingAtStart ? undefined
+        : graph.nodes.find(node => node.id === selected) ?? graph.nodes.find(node => !node.next && !node.failure && node.kind === "step");
+      const node: GraphNode = { id, name, kind: "step", step: { ...proposed, enabled: true }, next: addingAtStart ? graph.entry : previous?.next ?? null };
+      edit({ ...workflow, graph: { entry: addingAtStart ? id : graph.entry ?? id,
+        nodes: [...graph.nodes.map(item => item.id === previous?.id ? { ...item, next: id } : item), node] } });
       select(id); setInspectorOpen(true);
     }
-    setAdding(false);
+    setAdding(false); setAddingAtStart(false);
   };
   const addControl = (kind: "condition" | "retry") => {
     if (workflow.graph.nodes.length >= 100) return;
     const graph = workflow.graph; const id = graphNodeId(graph.nodes);
-    const previous = graph.nodes.find(node => node.id === selected) ?? graph.nodes.findLast(node => !node.next && !node.failure && node.kind === "step");
+    const previous = addingAtStart ? undefined
+      : graph.nodes.find(node => node.id === selected) ?? graph.nodes.findLast(node => !node.next && !node.failure && node.kind === "step");
     const node: GraphNode = { id, kind, step: { stage: "check", enabled: true, agentId: null, before: [], after: [], commands: [] },
-      next: previous?.next ?? null, ...(kind === "retry" ? { maxVisits: 3 } : {}) };
-    edit({ ...workflow, graph: { entry: graph.entry ?? id,
+      next: addingAtStart ? graph.entry : previous?.next ?? null, ...(kind === "retry" ? { maxVisits: 3 } : {}) };
+    edit({ ...workflow, graph: { entry: addingAtStart ? id : graph.entry ?? id,
       nodes: [...graph.nodes.map(item => item.id === previous?.id ? { ...item, next: id } : item), node] } });
-    select(id); setInspectorOpen(true); setAdding(false);
+    select(id); setInspectorOpen(true); setAdding(false); setAddingAtStart(false);
   };
   return (
     <View style={{ position: "relative", minWidth: 0 }}>
@@ -366,7 +369,7 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
               height={Math.max(340, Math.min(560, height - 400))} />
           : <GraphCanvas key={workflow.id} graph={workflow.graph} kind={workflow.kind} agents={catalog.agents} workflows={catalog.workflows}
               canvasHeight={Math.max(340, Math.min(560, height - 400))}
-              onAddNode={after => { select(after ?? null); setAdding(true); setNodeQuery(""); setInspectorOpen(false); }}
+              onAddNode={(after, atStart) => { select(after ?? null); setAddingAtStart(Boolean(atStart)); setAdding(true); setNodeQuery(""); setInspectorOpen(false); }}
               selected={selected} select={openNode} change={graph => edit({ ...workflow, graph })} />}
       </View>
       {inspectorOpen && <View style={{ position: "absolute", top: 62, right: 12, width: 330, maxWidth: "94%", zIndex: 20,
@@ -482,8 +485,8 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
               <Action label="Add check command" onPress={() => updateStep({ ...step, commands: [...step.commands, commandDefaults()] })} />
             </>}
             <View style={{ gap: 8, borderTopWidth: 1, borderColor: colors.border, paddingTop: 12 }}>
-              <Text style={styles.heading}>Hooks</Text>
-              <Text style={styles.muted}>Assign before/after hooks to this node, including custom agent nodes. Edit shared hook commands under Library → Hooks.</Text>
+              <Text style={styles.heading}>Command hooks</Text>
+              <Text style={styles.muted}>Hooks are optional shell commands that run immediately before or after this step. Fetch context and Plan are agent steps, not hooks. Edit shared hook commands under Library → Hooks.</Text>
               {catalog.hooks.length ? <>
                 <Text style={styles.caption}>BEFORE STEP</Text>
                 <Checklist items={catalog.hooks} selected={step.before}

@@ -7,6 +7,46 @@ import { forgeTokenEnvironment } from "./forge";
 
 type Workspace = ReturnType<PluginHandlerContext["paseo"]["workspaces"]["ref"]>;
 type Providers = PluginHandlerContext["paseo"]["providers"];
+type ProviderEntry = Awaited<ReturnType<Providers["snapshot"]>>["entries"][number];
+
+export function resolveProvider(provider: string, entries: ProviderEntry[]) {
+  if (provider !== "paseo-default") return provider;
+  return entries.find(entry => entry.enabled && entry.status === "ready")?.provider
+    ?? entries.find(entry => entry.enabled)?.provider;
+}
+
+export function selectDefaultModel(models: Awaited<ReturnType<Providers["listModels"]>>["models"] | undefined) {
+  const selectable = models?.filter(model => model.isSelectable !== false) ?? [];
+  return selectable.find(model => model.isDefault) ?? selectable[0];
+}
+
+type ProviderModel = NonNullable<Awaited<ReturnType<Providers["listModels"]>>["models"]>[number];
+export function selectConfiguredModel(
+  models: ProviderModel[] | undefined, provider: string, requestedId: string,
+) {
+  const selectable = models?.filter(model => model.isSelectable !== false) ?? [];
+  if (requestedId) {
+    const shortId = requestedId.startsWith(`${provider}/`) ? requestedId.slice(provider.length + 1) : requestedId;
+    const selected = selectable.find(model => {
+      const modelId = model.id.startsWith(`${provider}/`) ? model.id.slice(provider.length + 1) : model.id;
+      return modelId === shortId || model.aliases?.includes(shortId);
+    });
+    if (selected) return selected;
+  }
+  return selectable.find(model => model.isDefault) ?? selectable[0];
+}
+
+export function selectProviderMode(provider: ProviderEntry | undefined, modeId: string, providerId = provider?.provider) {
+  if (!modeId) return undefined;
+  // Paseo's Claude mode set has no read-only mode. Honor the host's advertised
+  // default rather than forcing a workflow-specific permission policy.
+  if (providerId === "claude" && modeId === "read-only") {
+    const defaultMode = provider?.defaultModeId;
+    return defaultMode && provider.modes?.some(mode => mode.id === defaultMode) ? defaultMode : undefined;
+  }
+  if (provider && !provider.modes?.some(mode => mode.id === modeId)) return undefined;
+  return modeId;
+}
 
 const turnTimeout = 600_000;
 
@@ -30,22 +70,39 @@ export async function runWorkflowAgent(
 ) {
   signal.throwIfAborted();
   let provider = config.provider;
-  if (!provider.includes("/")) {
-    const { models, error } = await providers.listModels(provider, { cwd: workspace.directory ?? undefined });
-    const selectable = models?.filter(model => model.isSelectable !== false) ?? [];
-    const model = selectable.find(item => item.isDefault) ?? selectable[0];
-    if (!model) throw new Error(error || `Choose a model for ${config.name}. ${provider} has no available models.`);
-    provider = model.id.startsWith(`${provider}/`) ? model.id : `${provider}/${model.id}`;
+  let selectedProvider: ProviderEntry | undefined;
+  let snapshot: Awaited<ReturnType<Providers["snapshot"]>> | undefined;
+  if (provider === "paseo-default") {
+    snapshot = await providers.waitForReady({ cwd: workspace.directory ?? undefined, timeoutMs: 12_000 });
+    provider = resolveProvider(provider, snapshot.entries) ?? "";
+    selectedProvider = snapshot.entries.find(entry => entry.provider === provider);
+    if (!provider) throw new Error("No enabled Paseo provider is available for this agent.");
   }
+  const slash = provider.indexOf("/");
+  const providerId = slash < 0 ? provider : provider.slice(0, slash);
+  // Built-in Claude's mode IDs differ from the legacy Codex IDs. Resolve that
+  // provider definition even for an explicit Claude/model selection.
+  if (config.mode && providerId === "claude" && !snapshot) {
+    snapshot = await providers.waitForReady({ cwd: workspace.directory ?? undefined, timeoutMs: 12_000 });
+    selectedProvider = snapshot.entries.find(entry => entry.provider === providerId);
+  }
+  const requestedModel = slash < 0 ? "" : provider.slice(slash + 1);
+  const { models, error } = await providers.listModels(providerId, { cwd: workspace.directory ?? undefined });
+  const model = selectConfiguredModel(models, providerId, requestedModel);
+  if (!model) {
+    throw new Error(error || `Choose a model for ${config.name}. ${providerId} has no available models.`);
+  }
+  provider = model.id.startsWith(`${providerId}/`) ? model.id : `${providerId}/${model.id}`;
   signal.throwIfAborted();
   const readOnlyCodex = provider.startsWith("codex/") && config.mode === "read-only";
+  const modeId = selectProviderMode(selectedProvider, config.mode, providerId);
   const agent = await workspace.agents.create({
     title,
     config: {
       provider,
       ...(readOnlyCodex
         ? { modeId: "auto", options: { sandbox_mode: "read-only" } }
-        : config.mode ? { modeId: config.mode } : {}),
+        : modeId ? { modeId } : {}),
     },
     env: forgeTokenEnvironment(""), background: false,
     labels: { [workflowRunAgentLabel]: "true" },

@@ -94,7 +94,9 @@ async function sample(t: TestContext, scenario: "success" | "empty" | "invalid" 
   const turns: string[] = [];
   const selectedByChild: string[] = [];
   const context = {
-    paseo: { workspaces: { create: async ({ source: workspaceSource }: { source: { path: string } }) => ({
+    paseo: { providers: { listModels: async () => ({ models: [
+      { id: "sample", provider: "codex", label: "Sample", isDefault: true },
+    ] }) }, workspaces: { create: async ({ source: workspaceSource }: { source: { path: string } }) => ({
       directory: workspaceSource.path,
       agents: { create: async (options: { title: string; env: Record<string, string>; labels: Record<string, string>; config: { modeId: string; options?: { sandbox_mode: string } } }) => {
         assert.equal(options.env.GITLAB_TOKEN, "");
