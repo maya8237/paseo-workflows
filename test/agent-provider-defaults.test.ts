@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveProvider, selectConfiguredModel, selectDefaultModel, selectProviderMode } from "../server/agents";
+import { resolveProvider, runWorkflowAgent, selectConfiguredModel, selectDefaultModel, selectProviderMode } from "../server/agents";
 
 const entries = [
   { provider: "codex", enabled: true, status: "ready" },
@@ -53,4 +53,32 @@ test("Claude's read-only agents use its explicit-approval mode so MCP tools can 
   assert.equal(selectProviderMode(noApprovalMode, "read-only"), undefined);
   assert.equal(selectProviderMode(undefined, "read-only", "claude"), undefined, "missing Claude catalog data must not send a Codex mode ID");
   assert.equal(selectProviderMode(undefined, "read-only"), "read-only");
+});
+
+test("a timed-out wait keeps following an active agent without sending the prompt again", async () => {
+  let runs = 0;
+  let waits = 0;
+  const updates: string[] = [];
+  const logs: string[] = [];
+  const agent = {
+    id: "working-agent",
+    timeline: { subscribe(listener: (event: { event: { type: string; provider: string } }) => void) {
+      listener({ event: { type: "turn_started", provider: "codex" } });
+      return Object.assign(() => {}, { ready: Promise.resolve() });
+    } },
+    run: async () => { runs++; return { status: "timeout", final: null, error: null, lastMessage: null }; },
+    refresh: async () => ({ agent: { status: "running", pendingPermissions: [], lastError: null } }),
+    waitForFinish: async () => { waits++; return { status: "idle", final: null, error: null, lastMessage: "Finished the work." }; },
+    archive: async () => {},
+  };
+  const workspace = { directory: "/tmp", agents: { create: async () => agent } } as unknown as Parameters<typeof runWorkflowAgent>[0];
+  const providers = { listModels: async () => ({ models: [{ id: "test", provider: "codex", label: "Test", isDefault: true }] }) } as unknown as Parameters<typeof runWorkflowAgent>[1];
+  const config = { id: "worker", name: "Worker", provider: "codex", mode: "auto", instructions: "", skills: [] };
+  const result = await runWorkflowAgent(workspace, providers, config, "Do the work", "Worker", new AbortController().signal,
+    phase => updates.push(phase), message => logs.push(message));
+  assert.equal(result, "Finished the work.");
+  assert.equal(runs, 1);
+  assert.equal(waits, 1);
+  assert.ok(logs.some(message => message.includes("still working")));
+  assert.ok(!updates.includes("failed"));
 });

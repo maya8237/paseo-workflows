@@ -128,6 +128,19 @@ export async function runWorkflowAgent(
     update(phase, agent.id, authError ? "Codex authentication failed. Sign in to Codex on the Paseo host, then send a new message in this chat." : detail);
     log(`${config.name} ${phase}. Waiting for a new message in its Paseo chat.`);
   };
+  const waitForTurn = async (request: Promise<Awaited<ReturnType<typeof agent.run>>>) => {
+    let result = await wait(request);
+    while (result.status === "timeout" && pausedTurn < 0) {
+      const snapshot = await wait(agent.refresh());
+      if (!snapshot) throw new Error("This agent is unavailable.");
+      if (snapshot.agent.status === "error" || snapshot.agent.status === "closed") {
+        throw new Error(snapshot.agent.lastError || "The agent stopped before finishing its turn.");
+      }
+      log(`${config.name} is still working. Waiting for its turn to finish.`);
+      result = await wait(agent.waitForFinish(turnTimeout));
+    }
+    return result;
+  };
 
   try {
     signal.throwIfAborted();
@@ -173,34 +186,31 @@ export async function runWorkflowAgent(
       lifetime.throwIfAborted();
       update("running", agent.id);
       settled = false;
-      const deadline = Date.now() + turnTimeout;
       const outgoing = nextPrompt;
       nextPrompt = undefined;
       let message: string;
       let completedTurn: number;
       try {
-        let result = await wait(outgoing !== undefined
+        let result = await waitForTurn(outgoing !== undefined
           ? agent.run(outgoing, { timeoutMs: turnTimeout })
           : agent.waitForFinish(turnTimeout));
         while (result.status === "permission" && pausedTurn < 0) {
           update("permission", agent.id);
           log(`${config.name} is waiting for approval in its Paseo chat.`);
-          while (pausedTurn < 0 && Date.now() < deadline) {
+          while (pausedTurn < 0) {
             const snapshot = await wait(agent.refresh());
             if (!snapshot) throw new Error("This agent is unavailable.");
             if (!snapshot.agent.pendingPermissions.length) break;
             await sleep(500, undefined, { signal: lifetime });
           }
           if (pausedTurn >= 0) break;
-          const remaining = deadline - Date.now();
-          if (remaining <= 0) throw new Error("Timed out waiting for approval.");
           update("running", agent.id);
-          result = await wait(agent.waitForFinish(remaining));
+          result = await waitForTurn(agent.waitForFinish(turnTimeout));
         }
         if (pausedTurn >= 0) continue;
         if (result.final?.archivedAt) throw new Error("This agent has been archived.");
         if (result.status !== "idle" || !result.lastMessage?.trim()) {
-          throw new Error(result.error || (result.status === "timeout" ? "This turn timed out." : "The agent returned no response."));
+          throw new Error(result.error || "The agent returned no response.");
         }
         message = result.lastMessage;
         completedTurn = turn;
