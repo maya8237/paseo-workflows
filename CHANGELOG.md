@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.4
+
+- Show the Git Repair delivery and CI repair steps in the editor, with direct access to each step's settings.
+- Replace the registry screenshots with current captures of the workflow editor and Git Repair.
+- Explain how Paseo agents can help create and customize workflows and reusable agents.
+
 ## 0.0.3
 
 - Added connected workflow editing with custom agent nodes, reusable skills and hooks, branching, retries, copy and paste, and clear success and failure paths.

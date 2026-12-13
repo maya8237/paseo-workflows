@@ -43,6 +43,44 @@ export function makeWorkflow(catalog: Catalog, kind: WorkflowTemplate, name: str
   return source ? { ...workflow, steps } : migrateWorkflowGraph({ ...workflow, steps });
 }
 
+function ManagedDeliveryCanvas({ node, kind, selectedStep, selectStep, height }: {
+  node: GraphNode; kind: Workflow["kind"]; selectedStep: number; selectStep: (index: number) => void; height: number;
+}) {
+  const { colors, styles, focus } = useWorkflowTheme();
+  const steps = (node.steps ?? []).map((step, index) => ({ step, index }));
+  const repair = steps.find(item => item.step.stage === "fix");
+  const delivery = steps.filter(item => item.step.stage !== "fix");
+  const card = ({ step, index }: (typeof steps)[number]) => <Pressable key={index} accessibilityRole="button"
+    accessibilityLabel={`Edit ${stageLabel(step.stage, kind)}`} onPress={() => selectStep(index)}
+    style={[focus, { width: 132, minHeight: 112, padding: 12, gap: 9, borderRadius: 13, borderWidth: selectedStep === index ? 2 : 1,
+      borderColor: selectedStep === index ? colors.accent : colors.border, backgroundColor: colors.panel,
+      opacity: step.enabled ? 1 : 0.5 }]}>
+    <Icon name={stepIcons[step.stage]} size={23} color={colors.text} />
+    <Text style={[styles.body, { fontWeight: "700" }]}>{stageLabel(step.stage, kind)}</Text>
+    {!step.enabled && <Text style={styles.caption}>OFF</Text>}
+  </Pressable>;
+  return <View style={{ height, padding: 22, gap: 22, backgroundColor: colors.canvas }}>
+    <View style={{ gap: 4 }}>
+      <Text style={styles.heading}>Git delivery</Text>
+      <Text style={styles.muted}>Choose a step to edit its agent, hooks, or settings. Delivery keeps the review, push, and CI repair checkpoints together.</Text>
+    </View>
+    <ScrollView horizontal contentContainerStyle={{ alignItems: "center", gap: 10, paddingBottom: 8 }}>
+      {delivery.map((item, index) => <View key={item.index} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+        {card(item)}
+        {index < delivery.length - 1 && <Icon name="ArrowRight" size={17} color={colors.muted} />}
+      </View>)}
+    </ScrollView>
+    {repair && <View style={{ gap: 10 }}>
+      <Text style={styles.caption}>IF CI FAILS</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+        {card(repair)}
+        <Icon name="RotateCcw" size={18} color={colors.danger} />
+        <Text style={[styles.muted, { flexShrink: 1 }]}>Review, commit, push, and check CI again within the workflow’s repair limit.</Text>
+      </View>
+    </View>}
+  </View>;
+}
+
 const addOrRemove = (ids: string[], id: string) => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 const commandDefaults = (): Command => ({ executable: "", args: [], timeoutSeconds: 120 });
 const replace = <T extends { id: string }>(items: T[], next: T): T[] =>
@@ -232,6 +270,7 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
   const [deliveryStep, setDeliveryStep] = useState(0);
   const [projectScope, setProjectScope] = useState(Boolean(workflow.projectId));
   const nodes = workflowNodes(workflow);
+  const managedDelivery = workflow.graph.nodes.length === 1 && workflow.graph.nodes[0].kind === "legacy-delivery";
   const graphNode = workflow.graph.nodes.find(node => node.id === selected);
   const deliveryIndex = graphNode?.steps?.[deliveryStep] ? deliveryStep : 0;
   const step = graphNode?.kind === "legacy-delivery" ? graphNode.steps?.[deliveryIndex] : graphNode?.step;
@@ -320,27 +359,33 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
             {!matches.length && <Text style={[styles.muted, { padding: 12 }]}>No matching actions.</Text>}
           </ScrollView>
         </View>}
-        <GraphCanvas key={workflow.id} graph={workflow.graph} kind={workflow.kind} agents={catalog.agents} workflows={catalog.workflows}
-          canvasHeight={Math.max(340, Math.min(560, height - 400))}
-          onAddNode={after => { select(after ?? null); setAdding(true); setNodeQuery(""); setInspectorOpen(false); }}
-          selected={selected} select={openNode} change={graph => edit({ ...workflow, graph })} />
+        {managedDelivery
+          ? <ManagedDeliveryCanvas node={workflow.graph.nodes[0]} kind={workflow.kind}
+              selectedStep={inspectorOpen && selected === workflow.graph.nodes[0].id ? deliveryIndex : -1}
+              selectStep={index => { setDeliveryStep(index); openNode(workflow.graph.nodes[0].id); }}
+              height={Math.max(340, Math.min(560, height - 400))} />
+          : <GraphCanvas key={workflow.id} graph={workflow.graph} kind={workflow.kind} agents={catalog.agents} workflows={catalog.workflows}
+              canvasHeight={Math.max(340, Math.min(560, height - 400))}
+              onAddNode={after => { select(after ?? null); setAdding(true); setNodeQuery(""); setInspectorOpen(false); }}
+              selected={selected} select={openNode} change={graph => edit({ ...workflow, graph })} />}
       </View>
       {inspectorOpen && <View style={{ position: "absolute", top: 62, right: 12, width: 330, maxWidth: "94%", zIndex: 20,
         borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel, overflow: "hidden",
         boxShadow: "0 8px 28px rgba(0,0,0,0.12)" }}>
         <View style={[styles.row, { padding: 12, borderBottomWidth: 1, borderColor: colors.border, justifyContent: "space-between", flexWrap: "nowrap" }]}>
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={styles.caption}>{step ? "NODE" : "WORKFLOW"}</Text>
-            <Text numberOfLines={1} style={styles.heading}>{graphNode ? graphNodeLabel(graphNode, workflow.kind) : "Settings"}</Text>
+            <Text style={styles.caption}>{step ? managedDelivery ? "DELIVERY STEP" : "NODE" : "WORKFLOW"}</Text>
+            <Text numberOfLines={1} style={styles.heading}>{managedDelivery && step ? stageLabel(step.stage, workflow.kind)
+              : graphNode ? graphNodeLabel(graphNode, workflow.kind) : "Settings"}</Text>
           </View>
           <Action label="Close" icon="X" quiet onPress={() => setInspectorOpen(false)} />
         </View>
         <ScrollView nestedScrollEnabled style={{ maxHeight: Math.min(400, Math.max(260, height - 430)) }} keyboardShouldPersistTaps="handled">
         {step ? (
           <View style={styles.section}>
-            {graphNode && workflow.graph && <GraphNodeConnections node={graphNode} graph={workflow.graph} kind={workflow.kind}
+            {graphNode && workflow.graph && !managedDelivery && <GraphNodeConnections node={graphNode} graph={workflow.graph} kind={workflow.kind}
               change={graph => edit({ ...workflow, graph })} />}
-            {graphNode?.kind === "legacy-delivery" && <View style={styles.stack}>
+            {graphNode?.kind === "legacy-delivery" && !managedDelivery && <View style={styles.stack}>
               <Text style={styles.caption}>DELIVERY STEP SETTINGS</Text>
               <View style={styles.row}>{(graphNode.steps ?? []).map((item, index) => <Action key={`${item.stage}-${index}`} label={stageLabel(item.stage, workflow.kind)} active={deliveryIndex === index}
                 onPress={() => setDeliveryStep(index)} />)}</View>
@@ -449,11 +494,11 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
               </> : <Text style={styles.muted}>Create a hook under Library → Hooks.</Text>}
             </View>
             </>}
-            <Action label="Remove node" icon="Trash2" quiet danger onPress={() => {
+            {!managedDelivery && <Action label="Remove node" icon="Trash2" quiet danger onPress={() => {
               edit(workflow.graph && selected ? { ...workflow, graph: removeGraphNodes(workflow.graph, [selected]) }
                 : { ...workflow, steps: workflow.steps.filter(node => node.stage !== step.stage) });
               select(null);
-            }} />
+            }} />}
           </View>
         ) : (
           <Section title="Workflow settings">
