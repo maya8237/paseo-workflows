@@ -1,14 +1,15 @@
 {
   "id": "paseo-workflows",
   "name": "Paseo Workflows",
-  "description": "Build coding workflows and repair GitHub and GitLab CI with Paseo agents.",
+  "description": "Build coding workflows and agents, customize them with Paseo agents, and repair GitHub or GitLab CI.",
   "requirements": {
     "paseo": ">=0.19.0"
   },
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]],
   "icon": "assets/icon.png",
   "media": [
-    "assets/github-pr-repair.png",
-    "assets/default-workflow.png"
+    "assets/workflow-editor.png",
+    "assets/git-repair.png",
+    "assets/git-repair-step.png"
   ]
 }
