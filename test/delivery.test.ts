@@ -540,7 +540,7 @@ test("runs default to a worktree, can use the current checkout, and share a pers
 
   folders.projects = [];
   const global = await finish((await runs.start(projectInput, catalog, context)).id);
-  assert.ok(global.checkout?.startsWith(folders.globalDirectory));
+  assert.ok(global.checkout?.startsWith(join(await realpath(folders.globalDirectory), "paseo-workflow-")));
   t.after(() => rm(join(global.checkout!, ".."), { recursive: true, force: true }));
 
   const current = await finish((await runs.start({ ...projectInput, checkoutMode: "current" }, catalog, context)).id);
