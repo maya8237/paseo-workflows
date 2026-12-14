@@ -7,6 +7,7 @@ import { Action, Field, Section } from "./controls";
 import { ProjectChoices } from "./projects";
 import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
+import { WorktreeSettings } from "./worktree-settings";
 
 function VariableEditor({ value, save }: { value: ProjectConfig["variables"]; save: (value: ProjectConfig["variables"]) => void }) {
   const { styles, colors } = useWorkflowTheme();
@@ -38,7 +39,7 @@ export function ProjectConfiguration({ catalog, edit, hostId, cwd, wide, initial
 }) {
   const { styles } = useWorkflowTheme();
   const [projectId, selectProject] = useState(initialProjectId ?? "");
-  const [section, setSection] = useState<"variables" | "library" | "workflows">("variables");
+  const [section, setSection] = useState<"defaults" | "library" | "workflows">("defaults");
   const [workflowId, selectWorkflow] = useState("");
   const config: ProjectConfig = catalog.projectConfigs.find(item => item.projectId === projectId)
     ?? { projectId, variables: {}, agents: [], skills: [], hooks: [], customNodes: [], workflows: [], checks: [] };
@@ -73,11 +74,14 @@ export function ProjectConfiguration({ catalog, edit, hostId, cwd, wide, initial
     </Section>
     {projectId && <>
       <View style={styles.row}>
-        <Action label="Variables" active={section === "variables"} onPress={() => setSection("variables")} />
-        <Action label="Agents, skills, hooks & nodes" active={section === "library"} onPress={() => setSection("library")} />
+        <Action label="Project defaults" active={section === "defaults"} onPress={() => setSection("defaults")} />
         <Action label="Workflows" active={section === "workflows"} onPress={() => setSection("workflows")} />
+        <Action label="Agents, skills, hooks & nodes" active={section === "library"} onPress={() => setSection("library")} />
       </View>
-      {section === "variables" && <VariableEditor key={projectId} value={config.variables} save={variables => save({ ...config, variables })} />}
+      {section === "defaults" && <>
+        <VariableEditor key={projectId} value={config.variables} save={variables => save({ ...config, variables })} />
+        <WorktreeSettings hostId={hostId} mode="project" selectedProjectId={projectId} />
+      </>}
       {section === "library" && <Library key={projectId} catalog={effectiveCatalog} edit={edit} cwd={cwd} wide={wide}
         project={{ config, save }} />}
       {section === "workflows" && <Section title="Workflows in this project">

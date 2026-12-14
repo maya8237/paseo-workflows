@@ -5,7 +5,8 @@ import { useRpc, useSettings, useSubscription, useWorkspace, type PluginHostNavi
 import { catalogIssue, type WorkflowTemplate, type Catalog, type Workflow } from "../shared/builder";
 import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, Library, makeWorkflow } from "./builder";
-import { ProjectConfiguration } from "./project-config";
+import { SettingsHub } from "./settings-hub";
+import { WorkflowSettings } from "./workflow-settings";
 import { Action, Field, Section } from "./controls";
 import { Runs } from "./runs";
 import type { Schedule } from "../shared/schedules";
@@ -20,8 +21,8 @@ import type { RunInput } from "../shared/workflow";
 import { exportWorkflow, importWorkflow } from "../shared/share";
 import { useIntegrationCredentials } from "./integrations";
 
-type Tab = "Runs" | "Editor" | "Library" | "Projects";
-const tabs = { Runs: "List", Editor: "Workflow", Library: "Library", Projects: "FolderGit2" } satisfies Record<Tab, string>;
+type Tab = "Editor" | "Runs" | "Library" | "Settings";
+const tabs = { Editor: "Workflow", Runs: "List", Library: "Library", Settings: "Settings2" } satisfies Record<Tab, string>;
 
 export function WorkflowPanel({ workspaceId, navigation, host, params }: {
   workspaceId?: string; navigation?: PluginHostNavigationActions; host: PluginHostProps["host"];
@@ -51,6 +52,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
   const [shareText, setShareText] = useState("");
   const [importText, setImportText] = useState("");
   const [showHidden, setShowHidden] = useState(false);
+  const [managing, setManaging] = useState(false);
   const [draft, setDraft] = useState<{ catalog: Catalog; revision: string } | null>(null);
   const [selected, select] = useState("");
   const [error, setError] = useState("");
@@ -153,7 +155,10 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
         <Text style={styles.body}>{connectionError || "Loading workflows…"}</Text>
         {connectionError && <Action label="Reload library" onPress={() => reloadLibrary(previous => previous + 1)} />}
       </Section>}
-      {tab === "Editor" && library && <>
+      {tab === "Editor" && library && (managing ? <>
+        <View style={styles.row}><Action label="Back to editor" icon="ArrowLeft" onPress={() => setManaging(false)} /></View>
+        <WorkflowSettings />
+      </> : <>
         <View style={[styles.row, { alignItems: "flex-start" }]}>
           {picker.length > 0 && <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
             <WorkflowPicker workflows={picker} selected={selectedWorkflow} choose={select} empty="No visible workflows." />
@@ -171,6 +176,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
               catch (problem) { setError(String(problem)); }
             }
           }} />
+          <Action label="History & bulk" icon="History" quiet disabled={Boolean(draft)} onPress={() => setManaging(true)} />
         </View>
         {sharing && <Section title="Share workflows">
           <Text style={styles.muted}>Copy this bundle to share the selected workflow. It includes called workflows and their custom node definitions, agents, skills, and hooks. Review instructions before sharing.</Text>
@@ -206,10 +212,10 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
         </> : <Section title={hiddenCount ? "All workflows are hidden" : "No workflows"}>
           <Text style={styles.body}>{hiddenCount ? "Choose Show hidden to reveal them." : "Create a workflow to get started."}</Text>
         </Section>}
-      </>}
+      </>)}
       {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} wide={width >= 800} />}
-      {tab === "Projects" && library && <ProjectConfiguration catalog={library} edit={edit} cwd={workspace?.directory}
-        hostId={hostId} wide={width >= 800} initialProjectId={workspace?.projectId} />}
+      {tab === "Settings" && library && <SettingsHub catalog={library} edit={edit} cwd={workspace?.directory}
+        hostId={hostId} wide={width >= 800} projectId={workspace?.projectId} />}
       {tab === "Runs" && (newRun ? library && <RunSetup catalog={library} hostId={hostId} workspace={workspace}
         initialWorkflow={initialWorkflow} initialInput={initialRunInput} initialObjective={initialObjective} initialSchedule={editingSchedule} scheduleByDefault={scheduleByDefault} unsaved={Boolean(draft)}
         scheduled={() => setNewRun(false)}

@@ -30,7 +30,7 @@ export default function contribute(server: PluginServerContext) {
   const agentTools = server.registerSettings(agentToolsSettings);
   const runs = createWorkflowRuns(undefined, server.notifications, async () => {
     const saved = await worktrees.read();
-    if (saved.status !== "ready") throw new Error("Worktree folder settings are invalid. Check Plugin Settings.");
+    if (saved.status !== "ready") throw new Error("Worktree folder settings are invalid. Check Workflows → Settings → Host.");
     return saved.values;
   });
   const schedules = createSchedules(async (schedule, context) => {
@@ -60,12 +60,12 @@ export default function contribute(server: PluginServerContext) {
 
   const startRun = async (input: RunInput, context: PluginHandlerContext) => {
     const [saved, configured] = await Promise.all([catalog.read(), integrations.read()]);
-    if (configured.status !== "ready") throw new Error("The integration settings are unavailable. Check Plugin Settings.");
+    if (configured.status !== "ready") throw new Error("The integration settings are unavailable. Check Workflows → Settings → Host.");
     return runs.start(input, saved.values, context, configured.values);
   };
   const resumeRun = async (runId: string, context: PluginHandlerContext) => {
     const [saved, configured] = await Promise.all([catalog.read(), integrations.read()]);
-    if (configured.status !== "ready") throw new Error("The integration settings are unavailable. Check Plugin Settings.");
+    if (configured.status !== "ready") throw new Error("The integration settings are unavailable. Check Workflows → Settings → Host.");
     return runs.resume(runId, saved.values, context, configured.values);
   };
   const enabled = async () => {
@@ -91,16 +91,16 @@ export default function contribute(server: PluginServerContext) {
     const [git, management, saved, credentials, scheduled, folders] = await Promise.all([
       integrations.read(), agentTools.read(), catalog.read(), readCredentials(), schedules.list(), worktrees.read(),
     ]);
-    return configurationRead.output.parse({ guide: `${pluginGuide}\nProjects stores a JSON variable dictionary and overrides for shared agents, skills, hooks, reusable nodes, and complete workflows per Paseo project. {{project.key}} expands in instructions, skills, hooks, and node commands; variables also reach agent task prompts. Existing check-only overrides remain supported. Run-only agent overrides take precedence. Share or import in the Editor exports a workflow with called workflows, custom node definitions, agents, skills, and hooks; export_workflow and import_workflow provide the same bundle to management chats. The Run with workflow pill above an agent chat opens run setup for that chat’s workspace with the draft task. Chat-started runs send a link notification to the selected run; workflow agent questions notify with a link to that agent's chat. Worktree folders are host settings with a global folder and per-project overrides; without an override, persistent plugin data stores new worktrees. Run input automatic=true avoids questions, retries reviewer verdicts, and skips push approval gates; blocked tools can still fail the run. Interactive runs waiting for a reviewer verdict expose a Request verdict button in Runs.`, credentials, schedules: scheduled,
+    return configurationRead.output.parse({ guide: `${pluginGuide}\nWorkflows → Settings → Project stores a JSON variable dictionary and overrides for shared agents, skills, hooks, reusable nodes, and complete workflows per Paseo project. {{project.key}} expands in instructions, skills, hooks, and node commands; variables also reach agent task prompts. Existing check-only overrides remain supported. Run-only agent overrides take precedence. Share or import in the Editor exports a workflow with called workflows, custom node definitions, agents, skills, and hooks; export_workflow and import_workflow provide the same bundle to management chats. The Run with workflow pill above an agent chat opens run setup for that chat’s workspace with the draft task. Chat-started runs send a link notification to the selected run; workflow agent questions notify with a link to that agent's chat. Worktree folders are host settings with a global folder and per-project overrides; without an override, persistent plugin data stores new worktrees. Run input automatic=true avoids questions, retries reviewer verdicts, and skips push approval gates; blocked tools can still fail the run. Interactive runs waiting for a reviewer verdict expose a Request verdict button in Runs.`, credentials, schedules: scheduled,
       settings: [
-        { id: "integrations", scope: "host", location: "Plugin Settings → Paseo Workflows → Integrations", status: git.status,
+        { id: "integrations", scope: "host", location: "Workflows → Settings → Host → Integrations", status: git.status,
           ...(git.status === "ready" ? { revision: git.revision, values: git.values } : {}) },
-        { id: "worktrees", scope: "host", location: "Plugin Settings → Paseo Workflows → Worktree folders", status: folders.status,
+        { id: "worktrees", scope: "host", location: "Workflows → Settings → Host → Worktree folders", status: folders.status,
           ...(folders.status === "ready" ? { revision: folders.revision, values: folders.values } : {}) },
-        { id: "agent-tools", scope: "host", location: "Plugin Settings → Paseo Workflows → Agent tools", status: management.status,
+        { id: "agent-tools", scope: "host", location: "Workflows → Settings → Host → Agent tools", status: management.status,
           ...(management.status === "ready" ? { revision: management.revision, values: management.values } : {}) },
         { id: "workflow-library", scope: "host", location: "Workflows → Editor / Library", status: "ready", revision: saved.revision },
-        { id: "appearance", scope: "device", location: "Plugin Settings → Paseo Workflows → Appearance", status: "device-only" },
+        { id: "appearance", scope: "device", location: "Workflows → Settings → Host → Appearance", status: "device-only" },
       ],
       tools: tools.map(tool => ({ name: tool.name, description: tool.description, scope: "interactive management chat",
         enabled: management.status === "ready" && management.values.enabled, inputSchema: z.toJSONSchema(tool.input) })),

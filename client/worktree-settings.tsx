@@ -7,10 +7,13 @@ import { Action, Field } from "./controls";
 import { ProjectChoices, useSelectedProject } from "./projects";
 import { useWorkflowTheme } from "./theme";
 
-export function WorktreeSettings({ hostId }: { hostId: string }) {
+export function WorktreeSettings({ hostId, mode = "all", selectedProjectId }: {
+  hostId: string; mode?: "all" | "global" | "project"; selectedProjectId?: string;
+}) {
   const settings = useSettings(worktreeSettings);
   const { styles, colors } = useWorkflowTheme();
-  const [projectId, selectProject] = useState("");
+  const [localProjectId, selectProject] = useState("");
+  const projectId = mode === "project" ? selectedProjectId ?? "" : localProjectId;
   const [globalDirectory, setGlobalDirectory] = useState("");
   const [projectDirectory, setProjectDirectory] = useState("");
   const [saving, setSaving] = useState(false);
@@ -31,20 +34,22 @@ export function WorktreeSettings({ hostId }: { hostId: string }) {
     }
     setSaving(true);
     try {
-      const projects = projectId ? [...ready.values.projects.filter(item => item.projectId !== projectId),
+      const projects = mode === "global" ? ready.values.projects : projectId ? [...ready.values.projects.filter(item => item.projectId !== projectId),
         ...(project ? [{ projectId, directory: project }] : [])] : ready.values.projects;
-      if (!await ready.save({ globalDirectory: global, projects }, ready.revision)) {
+      if (!await ready.save({ globalDirectory: mode === "project" ? ready.values.globalDirectory : global, projects }, ready.revision)) {
         setError("Could not save worktree folders. Reload settings and try again.");
       }
     } finally { setSaving(false); }
   };
-  return <SettingsSection title="Worktree folders" info="Choose where new Git worktrees are created. An empty global folder uses Paseo’s plugin data directory. A project folder overrides the global folder.">
+  return <SettingsSection title={mode === "project" ? "Worktree folder for this project" : "Worktree folders"}
+    info={mode === "project" ? "This project's folder overrides the global folder for new runs."
+      : "Choose where new Git worktrees are created. An empty global folder uses Paseo’s plugin data directory."}>
     {ready ? <View style={styles.stack}>
-      <Field label="Global worktrees folder" value={globalDirectory} edit={setGlobalDirectory}
-        placeholder="/path/to/worktrees" hint="Absolute path on the Paseo host. New runs create a separate folder here." />
-      <Text style={styles.heading}>Per-project folder</Text>
-      <ProjectChoices hostId={hostId} value={projectId} choose={selectProject} />
-      {projectId && <>
+      {mode !== "project" && <Field label="Global worktrees folder" value={globalDirectory} edit={setGlobalDirectory}
+        placeholder="/path/to/worktrees" hint="Absolute path on the Paseo host. New runs create a separate folder here." />}
+      {mode === "all" && <><Text style={styles.heading}>Per-project folder</Text>
+        <ProjectChoices hostId={hostId} value={projectId} choose={selectProject} /></>}
+      {mode !== "global" && projectId && <>
         <Field label="Folder for selected project" value={projectDirectory} edit={setProjectDirectory}
           placeholder="/path/to/repo/.worktrees" hint="Leave empty to use the global folder." />
         {project?.rootPath && <View style={styles.row}><Action label="Use this project's .worktrees" icon="FolderGit2" quiet

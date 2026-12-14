@@ -71,7 +71,7 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
     : chain;
   const launchIssue = workflowLaunchIssue(chain) ?? (integrations.status === "ready"
     ? chain.map(item => integrationIssue(item.kind, integrations.values, { github: credentials?.github })).find(Boolean)
-    : integrations.status === "loading" ? undefined : "Integration settings are unavailable. Check Plugin Settings.");
+    : integrations.status === "loading" ? undefined : "Integration settings are unavailable. Check Workflows → Settings → Host.");
   const integrationWarning = !launchIssue && integrations.status === "ready"
     ? chain.map(item => integrationIssue(item.kind, integrations.values, credentials)).find(Boolean) : undefined;
   const automaticDelivery = chain.some(item => item.autoRoute);
@@ -167,7 +167,7 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
         <Text style={styles.muted}>{checkoutMode === "worktree"
           ? "Starts from the selected checkout’s current commit. Uncommitted files stay in the original checkout."
           : "Runs in the selected folder. Use this to work on an existing PR or MR branch."}</Text>
-        {checkoutMode === "worktree" && <Text style={styles.muted} selectable>Worktree folder: {worktreeFolder || "Paseo plugin data directory"}. Change it in Plugin Settings → Paseo Workflows → Worktree folders.</Text>}
+        {checkoutMode === "worktree" && <Text style={styles.muted} selectable>Worktree folder: {worktreeFolder || "Paseo plugin data directory"}. Change the global folder in Settings → Host or this project's folder in Settings → Project → Project defaults.</Text>}
         {targetKind === "directory" && <Text style={styles.muted}>Folders without Git run in place and require Git delivery steps to be off.</Text>}
       </>}
     </Section>

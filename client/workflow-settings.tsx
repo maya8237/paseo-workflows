@@ -4,16 +4,12 @@ import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, SettingsSection } from "@getpaseo/plugin/client/ui";
 import { catalogIssue, workflowNodes, type Workflow } from "../shared/builder";
 import { catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
-import { FlowEditor, makeWorkflow } from "./builder";
-import { Action, Field } from "./controls";
+import { Action } from "./controls";
 import { useWorkflowTheme } from "./theme";
-import { sortWorkflows, workflowLabel, WorkflowPicker } from "./workflow-picker";
+import { sortWorkflows, workflowLabel } from "./workflow-picker";
 import { integrationSettings } from "../shared/integrations";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { useIntegrationCredentials } from "./integrations";
-
-type WorkflowForm = { action: "add"; sourceId?: string; name: string }
-  | { action: "edit"; revision: string; workflow: Workflow; dirty: boolean };
 
 function SelectionBox({ label, checked, disabled, change }: {
   label: string; checked: boolean | "mixed"; disabled?: boolean; change: () => void;
@@ -37,14 +33,13 @@ function SelectionBox({ label, checked, disabled, change }: {
   </Pressable>;
 }
 
-export function WorkflowSettings({ hostId }: { hostId: string }) {
+export function WorkflowSettings() {
   const { colors, styles, focus } = useWorkflowTheme();
   const [snapshot, setSnapshot] = useState<CatalogSnapshot>();
   const [refresh, reload] = useState(0);
-  const [width, setWidth] = useState(0);
   const [selected, select] = useState<string[]>([]);
   const [query, search] = useState("");
-  const [form, setForm] = useState<WorkflowForm>();
+  const [historyWorkflow, setHistoryWorkflow] = useState<Workflow>();
   const [deleteIds, confirmDelete] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -54,7 +49,6 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
   const loadVersions = useRpc(catalogVersions);
   const restoreVersion = useRpc(restoreCatalogVersion);
   const [versions, setVersions] = useState<Awaited<ReturnType<typeof loadVersions>>["versions"]>([]);
-  const [showVersions, setShowVersions] = useState(false);
   const [restoreCandidate, confirmRestore] = useState<string>();
   const historyRequest = useRef(0);
   const integrations = useSettings(integrationSettings);
@@ -76,9 +70,9 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
   const deleteCallers = callersFor(deletingIds);
   const disconnected = connection.status === "error" || connection.status === "closed";
 
-  const persist = async (next: Workflow[], previousRevision?: string) => {
+  const persist = async (next: Workflow[]) => {
     if (!snapshot || writing.current || disconnected) return;
-    const revision = previousRevision ?? snapshot.revision;
+    const revision = snapshot.revision;
     const values = { ...snapshot.values, workflows: next };
     const issue = catalogIssue(values);
     if (issue) { setError(issue); return; }
@@ -89,7 +83,7 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
       const saved = await save({ revision, values });
       setSnapshot(current => current?.revision === revision ? saved : current);
       select(ids => ids.filter(id => next.some(item => item.id === id)));
-      setForm(undefined);
+      setHistoryWorkflow(undefined);
       confirmDelete([]);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
@@ -100,78 +94,49 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
   };
   const setVisibility = (hidden: boolean, ids = selectionIds) => void persist(workflows.map(item =>
     ids.has(item.id) ? { ...item, hidden } : item));
-  const saveForm = () => {
-    if (!form || !snapshot) return;
-    if (form.action === "edit") {
-      void persist(workflows.map(item => item.id === form.workflow.id ? form.workflow : item), form.revision);
-      return;
-    }
-    const name = form.name.trim();
-    if (name.length < 1 || name.length > 100) {
-      setError("Enter a workflow name of 1 to 100 characters.");
-      return;
-    }
-    const source = workflows.find(item => item.id === form.sourceId);
-    void persist([...workflows, makeWorkflow(snapshot.values, source?.kind ?? "empty", name, source)]);
-  };
-  const showHistory = async () => {
-    if (form?.action !== "edit") return;
-    const id = form.workflow.id;
+  const showHistory = async (workflow: Workflow) => {
+    const id = workflow.id;
     const request = ++historyRequest.current;
+    setHistoryWorkflow(workflow);
+    setVersions([]);
     setError("");
     try {
       const result = await loadVersions({ workflowId: id });
-      if (request !== historyRequest.current || form?.action !== "edit" || form.workflow.id !== id) return;
+      if (request !== historyRequest.current) return;
       setVersions(result.versions);
-      setShowVersions(true);
     } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
   };
   const restore = async (version: string) => {
-    if (!snapshot || form?.action !== "edit" || writing.current) return;
+    if (!snapshot || !historyWorkflow || writing.current) return;
     writing.current = true; setSaving(true); setError("");
     try {
-      const saved = await restoreVersion({ revision: snapshot.revision, version, workflowId: form.workflow.id });
-      setSnapshot(saved); setForm(undefined); setShowVersions(false);
+      const saved = await restoreVersion({ revision: snapshot.revision, version, workflowId: historyWorkflow.id });
+      setSnapshot(saved); setHistoryWorkflow(undefined);
     } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
     finally { writing.current = false; setSaving(false); }
   };
   const changeSelection = (ids: string[]) => {
     select(ids);
-    setForm(undefined);
+    setHistoryWorkflow(undefined);
     confirmDelete([]);
     setError("");
-  };
-  const editWorkflow = (workflow: Workflow) => {
-    if (!snapshot) return;
-    confirmDelete([]);
-    setError("");
-    historyRequest.current++;
-    setVersions([]);
-    confirmRestore(undefined);
-    setShowVersions(false);
-    setForm({ action: "edit", revision: snapshot.revision, workflow, dirty: false });
   };
   const padded = { paddingHorizontal: 12, paddingVertical: 9 };
   const divider = { borderBottomWidth: 1, borderColor: colors.border };
 
-  return <SettingsSection title="Manage workflows" info="Hide, unhide, and delete take effect immediately. Use Save workflow to apply edits.">
+  return <SettingsSection title="Workflow history & bulk actions" info="Edit workflows in Editor. Restore older saved versions or hide and remove several workflows here.">
     {disconnected ? <Action label="Reload workflows" icon="RotateCcw" onPress={() => reload(value => value + 1)} />
       : !snapshot ? <Text style={styles.muted}>Loading workflows…</Text> : <View
-        onLayout={event => setWidth(event.nativeEvent.layout.width)} style={{ width: "100%", maxWidth: form?.action === "edit" ? undefined : 780,
+        style={{ width: "100%", maxWidth: 780,
         alignSelf: "flex-start", borderColor: colors.border, borderWidth: 1, borderRadius: 12,
         backgroundColor: colors.panel, overflow: "hidden" }}>
-        {form?.action === "edit" ? <View style={[styles.stack, padded]}>
+        {historyWorkflow ? <View style={[styles.stack, padded]}>
           <View style={[styles.row, { justifyContent: "space-between" }]}>
-            <Action label={form.dirty ? "Discard edits" : "Back to workflows"} icon="ArrowLeft" quiet disabled={saving}
-              onPress={() => { setForm(undefined); setError(""); }} />
-            <Action label="Save workflow" primary disabled={saving || !form.dirty} onPress={saveForm} />
+            <Text style={styles.heading}>Saved versions of {historyWorkflow.name}</Text>
+            <Action label="Back to workflows" icon="ArrowLeft" quiet disabled={saving}
+              onPress={() => { historyRequest.current++; setHistoryWorkflow(undefined); setError(""); }} />
           </View>
-          {!showVersions ? <Action label="Version history" icon="History" quiet disabled={saving} onPress={() => void showHistory()} />
-            : <View style={[styles.stack, { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10 }]}>
-              <View style={[styles.row, { justifyContent: "space-between" }]}>
-                <Text style={styles.heading}>Version history</Text>
-                <Action label="Close" quiet onPress={() => setShowVersions(false)} />
-              </View>
+          <View style={[styles.stack, { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10 }]}>
               {versions.length ? versions.map(item => <View key={item.revision} style={[styles.row, { justifyContent: "space-between" }]}>
                 <Text style={styles.muted}>{new Date(item.savedAt).toLocaleString()} · {item.workflow?.name ?? "Workflow deleted"}</Text>
                 <Action label="Restore" icon="RotateCcw" quiet disabled={saving || !item.workflow}
@@ -182,24 +147,6 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
                 <Action label="Confirm restore" primary disabled={saving} onPress={() => void restore(restoreCandidate)} />
                 <Action label="Cancel" quiet disabled={saving} onPress={() => confirmRestore(undefined)} />
               </View>}
-            </View>}
-          {error && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
-          <FlowEditor key={form.workflow.id} hostId={hostId} workflow={form.workflow} catalog={snapshot.values} wide={width >= 920}
-            edit={workflow => { if (!writing.current) setForm({ ...form, workflow, dirty: true }); }} />
-        </View> : form?.action === "add" ? <View style={[styles.stack, padded]}>
-          <Text style={styles.heading}>New workflow</Text>
-          <View style={styles.row}>
-            <Action label="Empty" active={!form.sourceId} disabled={saving} onPress={() => setForm({ ...form, sourceId: undefined })} />
-            <Action label="Duplicate existing" active={Boolean(form.sourceId)} disabled={saving}
-              onPress={() => setForm({ ...form, sourceId: workflows[0]?.id })} />
-          </View>
-          {form.sourceId && <WorkflowPicker workflows={workflows} selected={workflows.find(item => item.id === form.sourceId)}
-            choose={sourceId => setForm({ ...form, sourceId })} empty="No workflows to duplicate." />}
-          <Text style={styles.muted}>{form.sourceId ? "Copy its steps and settings into a new workflow." : "Start with no steps and build your own workflow."}</Text>
-          <Field label="Workflow name" value={form.name} edit={name => setForm({ ...form, name })} />
-          <View style={styles.row}>
-            <Action label="Create workflow" primary disabled={saving} onPress={saveForm} />
-            <Action label="Cancel" quiet disabled={saving} onPress={() => { setForm(undefined); setError(""); }} />
           </View>
         </View> : deleting.length > 0 ? <View style={[styles.stack, padded]}>
           <Text style={styles.heading}>{deleting.length === 1 ? "Delete workflow" : "Delete workflows"}</Text>
@@ -218,10 +165,6 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
               <TextInput accessibilityLabel="Search workflows" placeholder="Search workflows" placeholderTextColor={colors.muted}
                 value={query} onChangeText={search} style={[styles.input, focus, { flex: 1, minWidth: 0 }]} autoCorrect={false} />
             </View>
-            <Action label="Add workflow" icon="Plus" primary disabled={saving} onPress={() => {
-              setForm({ action: "add", name: "" });
-              setError("");
-            }} />
           </View>
           <View style={[styles.row, divider, { paddingHorizontal: 6, gap: 4, backgroundColor: colors.field }]}>
             <SelectionBox label="Select all shown" checked={allShown || (someShown ? "mixed" : false)}
@@ -259,14 +202,14 @@ export function WorkflowSettings({ hostId }: { hostId: string }) {
               <Action label={item.hidden ? "Unhide" : "Hide"} accessibilityLabel={`${item.hidden ? "Unhide" : "Hide"} ${item.name}`}
                 icon={item.hidden ? "Eye" : "EyeOff"} quiet disabled={saving}
                 onPress={() => setVisibility(!item.hidden, new Set([item.id]))} />
-              <Action label="Edit" accessibilityLabel={`Edit ${item.name}`} icon="Pencil" quiet disabled={saving}
-                onPress={() => editWorkflow(item)} />
+              <Action label="History" accessibilityLabel={`History for ${item.name}`} icon="History" quiet disabled={saving}
+                onPress={() => void showHistory(item)} />
               <Action label="Delete" accessibilityLabel={`Delete ${item.name}`} icon="Trash2" quiet danger disabled={saving}
                 onPress={() => confirmDelete([item.id])} />
             </View>)}
           </ScrollView> : <Text style={[styles.muted, padded]}>{workflows.length ? "No workflows match your search." : "No saved workflows."}</Text>}
         </>}
       </View>}
-    {error && form?.action !== "edit" && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
+    {error && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
   </SettingsSection>;
 }
