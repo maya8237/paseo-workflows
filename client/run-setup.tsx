@@ -16,6 +16,7 @@ import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { worktreeSettings } from "../shared/worktrees";
+import { catalogForProject } from "../shared/project-config";
 
 export type WorkspaceTarget = { id: string; projectId: string; directory: string; name: string };
 
@@ -52,20 +53,21 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
   const projectDirectory = project?.rootPath;
   const plainProject = targetKind === "project" && project && project.kind !== "git";
   const activeProject = targetKind === "workspace" ? workspace?.projectId : targetKind === "project" ? projectId : undefined;
+  const configuredCatalog = activeProject ? catalogForProject(catalog, activeProject) : catalog;
   const worktreeFolder = folders.status === "ready"
     ? folders.values.projects.find(item => item.projectId === activeProject)?.directory || folders.values.globalDirectory
     : "";
-  const available = catalog.workflows.filter(item => workflowAvailable(item, activeProject)
+  const available = configuredCatalog.workflows.filter(item => workflowAvailable(item, activeProject)
     && integrationDefaultVisible(item, integrations.status === "ready" ? integrations.values : undefined, credentials));
   const hiddenCount = available.filter(item => item.hidden).length;
   const picker = available.filter(item => showHidden || !item.hidden);
   const workflow = picker.find(item => item.id === selected) ?? (initialSchedule && selected === initialSchedule.workflowId ? undefined : picker.find(item => item.enabled) ?? picker[0]);
-  const fallback = workflow ? workflowChain(catalog, workflow).workflows : [];
+  const fallback = workflow ? workflowChain(configuredCatalog, workflow).workflows : [];
   const switchIndex = fallback.findIndex(item => workflowNodes(item).ordered.some(call => call.stage === "call" && call.enabled && call.routes));
   const chain = switchIndex < 0 ? fallback : fallback.slice(0, switchIndex + 1);
   const possible = workflow && switchIndex >= 0
-    ? [...new Map([fallback, workflowChain(catalog, workflow, "github").workflows,
-      workflowChain(catalog, workflow, "gitlab").workflows].flat().map(item => [item.id, item])).values()]
+    ? [...new Map([fallback, workflowChain(configuredCatalog, workflow, "github").workflows,
+      workflowChain(configuredCatalog, workflow, "gitlab").workflows].flat().map(item => [item.id, item])).values()]
     : chain;
   const launchIssue = workflowLaunchIssue(chain) ?? (integrations.status === "ready"
     ? chain.map(item => integrationIssue(item.kind, integrations.values, { github: credentials?.github })).find(Boolean)
@@ -90,7 +92,7 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
   const editRemote = switchIndex >= 0 || possibleDelivery || nodeEnabled("push") || nodeEnabled("mergeRequest") ||
     nodeEnabled("watch") || nodeEnabled("branch");
   const watchJobs = possibleDelivery || nodeEnabled("watch");
-  const agents = workflowAgents(catalog, possible);
+  const agents = workflowAgents(configuredCatalog, possible);
   const runOverrides = (overrides[workflow?.id ?? ""] ?? []).filter(config => agents.some(agent => agent.id === config.id));
   const cwd = targetKind === "directory" ? directory.trim() : targetKind === "workspace" ? workspace?.directory : projectDirectory;
   let target: RunInput["target"] | undefined;
@@ -202,7 +204,7 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
         }
       </>}
     </Section>
-    {workflow && agents.length > 0 && <AgentOverrides key={workflow.id} agents={agents} skills={catalog.skills}
+    {workflow && agents.length > 0 && <AgentOverrides key={workflow.id} agents={agents} skills={configuredCatalog.skills}
       overrides={runOverrides} cwd={cwd}
       change={next => setOverrides(previous => ({ ...previous, [workflow.id]: next }))} />}
     {timing === "schedule" && <>

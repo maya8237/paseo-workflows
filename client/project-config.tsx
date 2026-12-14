@@ -1,78 +1,106 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { stageLabel, type AgentConfig, type Catalog, type Command } from "../shared/builder";
+import { projectConfig, type AgentConfig, type Catalog, type ProjectConfig, type Workflow } from "../shared/builder";
+import { catalogForProject } from "../shared/project-config";
 import { AgentFields } from "./agent-fields";
+import { FlowEditor } from "./builder";
 import { Action, Field, Section } from "./controls";
 import { ProjectChoices } from "./projects";
 import { useWorkflowTheme } from "./theme";
+import { WorkflowPicker } from "./workflow-picker";
 
-export function ProjectConfiguration({ catalog, edit, hostId, cwd }: {
-  catalog: Catalog; edit: (catalog: Catalog) => void; hostId: string; cwd?: string;
+function VariableEditor({ value, save }: { value: ProjectConfig["variables"]; save: (value: ProjectConfig["variables"]) => void }) {
+  const { styles, colors } = useWorkflowTheme();
+  const [text, setText] = useState(JSON.stringify(value, null, 2));
+  const [error, setError] = useState("");
+  const apply = () => {
+    try {
+      const parsed = projectConfig.shape.variables.parse(JSON.parse(text));
+      save(parsed);
+      setText(JSON.stringify(parsed, null, 2));
+      setError("");
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : String(problem));
+    }
+  };
+  return <Section title="Project variables">
+    <Text style={styles.muted}>Enter a JSON object with any project-specific values. Agents receive this dictionary as task context. Use {"{{project.key}}"} in agent instructions, skills, hooks, or node commands to insert a value. Do not store secrets here.</Text>
+    <Field label="Variables (JSON)" value={text} edit={setText} multiline placeholder={'{\n  "packageManager": "npm",\n  "lintScript": "lint"\n}'} />
+    {error && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
+    <View style={styles.row}>
+      <Action label="Apply variables" icon="Check" onPress={apply} />
+      <Action label="Reset text" quiet onPress={() => { setText(JSON.stringify(value, null, 2)); setError(""); }} />
+    </View>
+  </Section>;
+}
+
+export function ProjectConfiguration({ catalog, edit, hostId, cwd, wide }: {
+  catalog: Catalog; edit: (catalog: Catalog) => void; hostId: string; cwd?: string; wide: boolean;
 }) {
   const { styles } = useWorkflowTheme();
   const [projectId, selectProject] = useState("");
   const [agentId, selectAgent] = useState("");
-  const [checkKey, selectCheck] = useState("");
-  const config = catalog.projectConfigs.find(item => item.projectId === projectId)
-    ?? { projectId, agents: [], checks: [] };
-  const save = (next: typeof config) => edit({ ...catalog, projectConfigs: [
+  const [workflowId, selectWorkflow] = useState("");
+  const config: ProjectConfig = catalog.projectConfigs.find(item => item.projectId === projectId)
+    ?? { projectId, variables: {}, agents: [], workflows: [], checks: [] };
+  const save = (next: ProjectConfig) => edit({ ...catalog, projectConfigs: [
     ...catalog.projectConfigs.filter(item => item.projectId !== projectId), next,
   ] });
+
   const agent = catalog.agents.find(item => item.id === agentId);
-  const override = config.agents.find(item => item.id === agentId);
+  const agentOverride = config.agents.find(item => item.id === agentId);
   const setAgent = (next: AgentConfig) => save({ ...config, agents: [
     ...config.agents.filter(item => item.id !== next.id), next,
   ] });
-  const checks = catalog.workflows.flatMap(workflow => (workflow.graph
-    ? workflow.graph.nodes.filter(node => node.kind === "step" && ["check", "final"].includes(node.step.stage))
-      .map(node => ({ workflowId: workflow.id, nodeId: node.id, label: `${workflow.name} / ${node.name ?? stageLabel(node.step.stage)}` }))
-    : workflow.steps.filter(step => ["check", "final"].includes(step.stage))
-      .map(step => ({ workflowId: workflow.id, nodeId: step.stage, label: `${workflow.name} / ${stageLabel(step.stage)}` }))));
-  const selected = checks.find(item => `${item.workflowId}/${item.nodeId}` === checkKey);
-  const check = config.checks.find(item => `${item.workflowId}/${item.nodeId}` === checkKey);
-  const setCommands = (commands: Command[]) => {
-    if (!selected) return;
-    save({ ...config, checks: [
-      ...config.checks.filter(item => `${item.workflowId}/${item.nodeId}` !== checkKey),
-      { workflowId: selected.workflowId, nodeId: selected.nodeId, commands },
-    ] });
+
+  const available = catalog.workflows.filter(item => !item.projectId || item.projectId === projectId);
+  const sharedWorkflow = available.find(item => item.id === workflowId);
+  const workflowOverride = config.workflows.find(item => item.id === workflowId);
+  const effectiveCatalog = projectId ? catalogForProject(catalog, projectId) : catalog;
+  const setWorkflow = (next: Workflow) => {
+    if (!sharedWorkflow) return;
+    save({ ...config, workflows: [
+      ...config.workflows.filter(item => item.id !== workflowId),
+      { ...next, id: sharedWorkflow.id, projectId: sharedWorkflow.projectId, customized: true },
+    ], checks: config.checks.filter(item => item.workflowId !== workflowId) });
   };
+  const customizeWorkflow = () => {
+    if (!sharedWorkflow) return;
+    // Carry older per-node check commands into the editable project workflow.
+    const unexpanded = { ...catalog, projectConfigs: catalog.projectConfigs.map(item => item.projectId === projectId
+      ? { ...item, variables: {} } : item) };
+    const initial = catalogForProject(unexpanded, projectId).workflows.find(item => item.id === workflowId) ?? sharedWorkflow;
+    setWorkflow(initial);
+  };
+
   return <View style={styles.stack}>
     <Section title="Project configuration">
-      <Text style={styles.muted}>Use one workflow across projects with different agent instructions, models, skills, and check commands. A run’s own agent settings take precedence.</Text>
-      <ProjectChoices hostId={hostId} value={projectId} choose={id => { selectProject(id); selectAgent(""); selectCheck(""); }} />
+      <Text style={styles.muted}>Set variables, agent settings, and complete workflow overrides for a project. Run-only agent overrides take precedence.</Text>
+      <ProjectChoices hostId={hostId} value={projectId} choose={id => { selectProject(id); selectAgent(""); selectWorkflow(""); }} />
     </Section>
     {projectId && <>
+      <VariableEditor key={projectId} value={config.variables} save={variables => save({ ...config, variables })} />
       <Section title="Agents in this project">
         <View style={styles.row}>{catalog.agents.filter(item => !item.hidden).map(item =>
           <Action key={item.id} label={config.agents.some(entry => entry.id === item.id) ? `${item.name} · Project settings` : item.name}
             active={agentId === item.id} onPress={() => selectAgent(item.id)} />)}</View>
         {agent && <>
-          <AgentFields key={`${projectId}/${agentId}`} value={override ?? agent} skills={catalog.skills} cwd={cwd}
+          <AgentFields key={`${projectId}/${agentId}`} value={agentOverride ?? agent} skills={catalog.skills} cwd={cwd}
             edit={setAgent} />
-          {override && <Action label="Use library agent settings" icon="RotateCcw" quiet
+          {agentOverride && <Action label="Use library agent settings" icon="RotateCcw" quiet
             onPress={() => save({ ...config, agents: config.agents.filter(item => item.id !== agentId) })} />}
         </>}
       </Section>
-      <Section title="Check commands in this project">
-        <Text style={styles.muted}>Choose a Run checks or Final checks node, then set the commands for this project. For example: npm with arguments run and lint.</Text>
-        <View style={styles.row}>{checks.map(item => <Action key={`${item.workflowId}/${item.nodeId}`}
-          label={item.label} active={checkKey === `${item.workflowId}/${item.nodeId}`}
-          onPress={() => selectCheck(`${item.workflowId}/${item.nodeId}`)} />)}</View>
-        {selected && <>
-          {(check?.commands ?? []).map((command, index) => <View key={index} style={styles.section}>
-            <Field label="Executable" value={command.executable} edit={executable => setCommands(check!.commands.map((item, at) => at === index ? { ...item, executable } : item))} placeholder="npm" />
-            <Field label="Arguments, one per line" value={command.args.join("\n")} multiline
-              edit={args => setCommands(check!.commands.map((item, at) => at === index ? { ...item, args: args ? args.split("\n") : [] } : item))} placeholder={"run\nlint"} />
-            <Field label="Timeout in seconds" value={String(command.timeoutSeconds)} numeric
-              edit={timeout => setCommands(check!.commands.map((item, at) => at === index ? { ...item, timeoutSeconds: Number(timeout) } : item))} />
-            <Action label="Remove command" onPress={() => setCommands(check!.commands.filter((_, at) => at !== index))} />
-          </View>)}
-          <View style={styles.row}>
-            <Action label="Add command" icon="Plus" onPress={() => setCommands([...(check?.commands ?? []), { executable: "npm", args: ["run", "lint"], timeoutSeconds: 120 }])} />
-            {check && <Action label="Use workflow commands" icon="RotateCcw" quiet onPress={() =>
-              save({ ...config, checks: config.checks.filter(item => `${item.workflowId}/${item.nodeId}` !== checkKey) })} />}
-          </View>
+      <Section title="Workflows in this project">
+        <Text style={styles.muted}>Choose a workflow to override any of its settings, nodes, hooks, commands, inputs, or agent assignments for this project. Other projects keep the shared workflow.</Text>
+        <WorkflowPicker workflows={available} selected={sharedWorkflow} choose={selectWorkflow} empty="No workflows are available in this project." />
+        {sharedWorkflow && !workflowOverride && <Action label="Customize workflow for this project" icon="Pencil"
+          onPress={customizeWorkflow} />}
+        {sharedWorkflow && workflowOverride && <>
+          <Action label="Use shared workflow settings" icon="RotateCcw" quiet onPress={() => save({ ...config,
+            workflows: config.workflows.filter(item => item.id !== workflowId) })} />
+          <FlowEditor key={`${projectId}/${workflowId}`} workflow={workflowOverride} catalog={effectiveCatalog}
+            hostId={hostId} wide={wide} lockScope edit={setWorkflow} />
         </>}
       </Section>
     </>}

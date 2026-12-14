@@ -6,6 +6,7 @@ import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin
 import { workflowAvailable, workflowChain, workflowLibrary } from "./shared/builder";
 import { agentToolsSettings, catalogVersions, restoreCatalogVersion, saveCatalog, watchCatalog, workflowRunAgentLabel } from "./shared/catalog";
 import { resolveWorkflowInputs } from "./shared/inputs";
+import { catalogForProject } from "./shared/project-config";
 import { integrationSettings, tokenStatus } from "./shared/integrations";
 import { approvePush, executeStep, read, requestVerdict, resume, start, stop, type RunInput } from "./shared/workflow";
 import { createCatalogStore } from "./server/catalog";
@@ -42,11 +43,12 @@ export default function contribute(server: PluginServerContext) {
     return { id: result.id };
   }, id => runs.read(id), undefined, undefined, async schedule => {
     const { values } = await catalog.read();
-    const workflow = values.workflows.find(item => item.id === schedule.workflowId);
-    if (!workflow?.enabled) throw new Error("Choose an enabled workflow before scheduling it.");
     const projectId = schedule.target.kind === "project" ? schedule.target.projectId : undefined;
+    const configured = catalogForProject(values, projectId);
+    const workflow = configured.workflows.find(item => item.id === schedule.workflowId);
+    if (!workflow?.enabled) throw new Error("Choose an enabled workflow before scheduling it.");
     if (!workflowAvailable(workflow, projectId)) throw new Error("This workflow is available only in its Paseo project. Choose that project as the schedule location.");
-    const chains = ([undefined, "github", "gitlab"] as const).map(route => workflowChain(values, workflow, route));
+    const chains = ([undefined, "github", "gitlab"] as const).map(route => workflowChain(configured, workflow, route));
     const issue = chains.find(chain => chain.issue)?.issue;
     if (issue) throw new Error(issue);
     const workflows = [...new Map(chains.flatMap(chain => chain.workflows).map(item => [item.id, item])).values()];
@@ -89,7 +91,7 @@ export default function contribute(server: PluginServerContext) {
     const [git, management, saved, credentials, scheduled, folders] = await Promise.all([
       integrations.read(), agentTools.read(), catalog.read(), readCredentials(), schedules.list(), worktrees.read(),
     ]);
-    return configurationRead.output.parse({ guide: `${pluginGuide}\nLibrary → Per-project settings stores project-specific agent and check command overrides. Run-only agent overrides take precedence. Share or import in the Editor exports a workflow with called workflows, agents, skills, and hooks; export_workflow and import_workflow provide the same bundle to management chats. Run with workflow in the chat composer opens run setup with the draft task. Chat-started runs send a link notification to the selected run; workflow agent questions notify with a link to that agent's chat. Worktree folders are host settings with a global folder and per-project overrides; without an override, persistent plugin data stores new worktrees. Run input automatic=true avoids questions, retries reviewer verdicts, and skips push approval gates; blocked tools can still fail the run. Interactive runs waiting for a reviewer verdict expose a Request verdict button in Runs.`, credentials, schedules: scheduled,
+    return configurationRead.output.parse({ guide: `${pluginGuide}\nLibrary → Per-project settings stores a JSON variable dictionary, agent overrides, and complete workflow overrides per Paseo project. {{project.key}} expands in instructions, skills, hooks, and node commands; variables also reach agent task prompts. Existing check-only overrides remain supported. Run-only agent overrides take precedence. Share or import in the Editor exports a workflow with called workflows, agents, skills, and hooks; export_workflow and import_workflow provide the same bundle to management chats. The Run with workflow pill above an agent chat opens run setup for that chat’s workspace with the draft task. Chat-started runs send a link notification to the selected run; workflow agent questions notify with a link to that agent's chat. Worktree folders are host settings with a global folder and per-project overrides; without an override, persistent plugin data stores new worktrees. Run input automatic=true avoids questions, retries reviewer verdicts, and skips push approval gates; blocked tools can still fail the run. Interactive runs waiting for a reviewer verdict expose a Request verdict button in Runs.`, credentials, schedules: scheduled,
       settings: [
         { id: "integrations", scope: "host", location: "Plugin Settings → Paseo Workflows → Integrations", status: git.status,
           ...(git.status === "ready" ? { revision: git.revision, values: git.values } : {}) },

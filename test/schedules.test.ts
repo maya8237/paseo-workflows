@@ -195,6 +195,9 @@ test("plugin schedule save and enable validate required inputs across call route
   const child = { ...template("empty", "child", "Child"), inputs: [{ id: "item", name: "Issue key", required: true }] };
   values.workflows = [parent, child, template("empty", "local", "Local"), template("gitlab", "delivery", "Delivery"),
     { ...template("empty", "scoped", "Scoped"), projectId: "project-1" }];
+  values.projectConfigs = [{ projectId: "project-1", variables: {}, agents: [], checks: [], workflows: [{
+    ...values.workflows[4], inputs: [{ id: "ticket", name: "Project ticket", required: true }],
+  }] }];
   const handlers = new Map<string, (input: unknown, context: PluginHandlerContext) => Promise<unknown>>();
   const dispose = contribute({
     registerSettings: ({ id }: { id: string }) => ({ read: async () => ({ status: "ready", revision: "legacy-revision",
@@ -225,7 +228,9 @@ test("plugin schedule save and enable validate required inputs across call route
   await assert.rejects(save({ ...valid, workflowId: "missing" }), /enabled workflow/);
   await assert.rejects(save({ ...draft, workflowId: "scoped", objective: "Review" }), /only in its Paseo project/);
   await assert.rejects(save({ ...draft, workflowId: "scoped", objective: "Review", target: { kind: "project", projectId: "wrong" } }), /only in its Paseo project/);
-  await save({ ...draft, workflowId: "scoped", objective: "Review", target: { kind: "project", projectId: "project-1" } });
+  await assert.rejects(save({ ...draft, workflowId: "scoped", objective: "Review", target: { kind: "project", projectId: "project-1" } }), /Enter Project ticket/);
+  await save({ ...draft, workflowId: "scoped", objective: "Review", target: { kind: "project", projectId: "project-1" },
+    parameters: { "scoped.ticket": "PROJ-123" } });
 });
 
 

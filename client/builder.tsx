@@ -288,9 +288,9 @@ function StepHooks({ step, hooks, edit }: { step: Step; hooks: Hook[]; edit: (ne
   </View>;
 }
 
-export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, copy, hostId, workspace }: {
+export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, copy, hostId, workspace, lockScope }: {
   workflow: Workflow; catalog: Catalog; edit: (next: Workflow) => void; remove?: () => void; copy?: () => void;
-  activeStep?: string; wide: boolean; hostId: string; workspace?: WorkspaceTarget;
+  activeStep?: string; wide: boolean; hostId: string; workspace?: WorkspaceTarget; lockScope?: boolean;
 }) {
   // Display saved workflows as graphs without writing until the user edits.
   const migrated = migrateWorkflowGraph(savedWorkflow);
@@ -551,7 +551,7 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
                   id: makeId(workflow.inputs ?? [], "input"), name: "New input", required: true,
                 }] })} />
             </View>
-            <View style={styles.stack}>
+            {!lockScope && <View style={styles.stack}>
               <Text style={styles.body}>Available in</Text>
               <View style={styles.row}>
                 <Action label="Global" icon="Globe" active={!projectScope}
@@ -569,7 +569,7 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
                 <ProjectChoices hostId={hostId} value={workflow.projectId}
                   choose={projectId => edit({ ...workflow, projectId })} />
               </>}
-            </View>
+            </View>}
             <Toggle label="Workflow enabled" value={workflow.enabled} edit={enabled => edit({ ...workflow, enabled })} />
             {workflow.kind === "default" && <Toggle label="Automatically use Git Repair"
               value={workflow.autoRoute ?? false}
@@ -676,7 +676,7 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
         <Action label="Per-project settings" active={source === "project"} onPress={() => setSource("project")} />
         <Action label="From providers" active={source === "provider"} onPress={() => setSource("provider")} />
       </View>
-      {source === "project" ? <ProjectConfiguration catalog={catalog} edit={edit} hostId={hostId} cwd={cwd} />
+      {source === "project" ? <ProjectConfiguration catalog={catalog} edit={edit} hostId={hostId} cwd={cwd} wide={wide} />
         : source === "provider" ? <ProviderLibrary kind={kind} cwd={cwd} /> : <>
       <Text style={styles.muted}>Create and edit workflow agents, skills, and hooks here, then assign them to any compatible node. From providers lists native definitions managed by that provider; edit those in the provider’s own configuration.</Text>
       <View style={wide ? styles.split : styles.stack}>

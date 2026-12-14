@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultAgents, template, workflowLibrary } from "../shared/builder";
-import { catalogForProject } from "../shared/project-config";
+import { catalogIssue, defaultAgents, template, workflowLibrary } from "../shared/builder";
+import { catalogForProject, projectVariables } from "../shared/project-config";
 import { exportWorkflow, importWorkflow } from "../shared/share";
 import { migrateWorkflowGraph } from "../shared/graph";
 
@@ -30,6 +30,43 @@ test("project check commands follow a graph node's stable ID", () => {
   const local = catalogForProject(catalog, "repo-b");
   assert.equal(local.workflows[0].graph?.nodes.find(node => node.id === nodeId)?.step.commands[0].executable, "pnpm");
   assert.equal(catalog.workflows[0].graph?.nodes.find(node => node.id === nodeId)?.step.commands.length, 0);
+});
+
+test("project variables and full workflow settings apply only to their project", () => {
+  const shared = template("default", "repo", "Default");
+  const projectWorkflow = { ...shared, rounds: 2, requirePushApproval: false,
+    inputs: [{ id: "ticket", name: "Ticket", required: true }],
+    steps: shared.steps.map(step => step.stage === "implement" ? { ...step,
+      instructions: "Implement for {{project.team}}" } : step.stage === "check" ? { ...step,
+        commands: [{ executable: "{{project.packageManager}}", args: ["run", "{{project.lintScript}}"], timeoutSeconds: 90 }] }
+      : step) };
+  const catalog = workflowLibrary.schema.parse({ workflows: [shared], agents: defaultAgents,
+    skills: [{ id: "style", name: "Style", instructions: "Follow {{project.team}} style" }],
+    projectConfigs: [{ projectId: "repo-a", variables: { team: "Payments", packageManager: "pnpm", lintScript: "lint" },
+      agents: [{ ...defaultAgents[1], instructions: "Use {{project.team}} conventions", skills: ["style"] }],
+      workflows: [projectWorkflow] }],
+  });
+  assert.equal(catalogIssue(catalog), undefined);
+  const local = catalogForProject(catalog, "repo-a");
+  assert.equal(local.workflows[0].rounds, 2);
+  assert.equal(local.workflows[0].requirePushApproval, false);
+  assert.equal(local.workflows[0].inputs?.[0].id, "ticket");
+  assert.equal(local.workflows[0].steps.find(item => item.stage === "implement")?.instructions, "Implement for Payments");
+  assert.deepEqual(local.workflows[0].steps.find(item => item.stage === "check")?.commands[0].args, ["run", "lint"]);
+  assert.equal(local.agents.find(item => item.id === "implementer")?.instructions, "Use Payments conventions");
+  assert.deepEqual(local.agents.find(item => item.id === "implementer")?.skills, ["style"]);
+  assert.equal(local.skills[0].instructions, "Follow Payments style");
+  assert.deepEqual(projectVariables(catalog, "repo-a"), { team: "Payments", packageManager: "pnpm", lintScript: "lint" });
+  assert.equal(catalogForProject(catalog, "repo-b"), catalog);
+  assert.equal(catalog.workflows[0].rounds, 5);
+});
+
+test("project workflow overrides reject broken references", () => {
+  const shared = template("default", "repo", "Default");
+  assert.throws(() => workflowLibrary.schema.parse({ workflows: [shared], agents: defaultAgents,
+    projectConfigs: [{ projectId: "repo-a", workflows: [{ ...shared,
+      steps: shared.steps.map(step => step.stage === "implement" ? { ...step, agentId: "missing" } : step) }] }] }),
+  /Project repo-a:.*missing agent/);
 });
 
 test("sharing includes called workflows and remaps conflicting dependencies on import", () => {
