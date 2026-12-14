@@ -30,7 +30,7 @@ export function WorkflowPanel({ workspaceId, navigation, host, params }: {
     id: snapshot.id, projectId: snapshot.projectId, directory: snapshot.directory, name: snapshot.title ?? snapshot.name,
   }), (left, right) => left?.id === right?.id && left?.projectId === right?.projectId &&
     left?.directory === right?.directory && left?.name === right?.name);
-  return <Workbench key={`${workspaceId ?? host.id}/${params?.newRun ?? ""}/${params?.objective ?? ""}/${params?.runId ?? ""}`}
+  return <Workbench key={`${workspaceId ?? host.id}/${params?.newRun ?? ""}/${params?.objective ?? ""}/${params?.runId ?? ""}/${params?.launchId ?? ""}`}
     workspace={workspace ?? undefined} initialNewRun={params?.newRun === "1"} initialObjective={String(params?.objective ?? "")}
     initialRunId={typeof params?.runId === "string" ? params.runId : undefined}
     hostId={host.id} openAgent={navigation && (agentId => navigation.openAgent({ agentId, serverId: host.id }))} />;

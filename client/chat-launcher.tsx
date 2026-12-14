@@ -1,33 +1,46 @@
-import { useState } from "react";
-import { Text, View } from "react-native";
-import { useComposer, useWorkspace, useWorkspaces, type WorkspaceRef } from "@getpaseo/plugin/client";
-import { Action } from "./controls";
-import { useWorkflowTheme } from "./theme";
+import { useEffect } from "react";
+import { useAgent, useAgents, type PluginClientContext } from "@getpaseo/plugin/client";
 
-function WorkspaceChoice({ item, choose }: { item: WorkspaceRef; choose: (id: string) => void }) {
-  const workspace = useWorkspace(item);
-  return <Action label={workspace?.title ?? workspace?.name ?? item.id} icon="PanelsTopLeft" onPress={() => choose(item.id)} />;
+type AgentRef = { kind: "agent"; key: string; hostId: string; id: string };
+
+const registered = new Map<string, { count: number; remove: () => void }>();
+let launchId = 0;
+
+export function openWorkflowFromChat(client: Pick<PluginClientContext, "composers" | "workspaceLayout">,
+  workspaceId: string, agentId: string) {
+  const objective = client.composers({ agentId })[0]?.prompt ?? "";
+  client.workspaceLayout(workspaceId).open({ panelId: "workflows", params: { newRun: "1", objective, launchId: ++launchId } });
 }
 
-export function ChatWorkflowLauncher({ hostId, open }: {
-  hostId: string; open: (workspaceId: string, objective: string) => void;
-}) {
-  const { styles } = useWorkflowTheme();
-  const composer = useComposer();
-  const workspaces = useWorkspaces({ hosts: [hostId] });
-  const [choosing, setChoosing] = useState(false);
-  if (composer.context === "new-workspace" || !workspaces.length) return null;
-  const launch = (workspaceId: string) => { open(workspaceId, composer.prompt); setChoosing(false); };
-  return <View style={{ gap: 6 }}>
-    <View style={styles.row}>
-      <Action label="Run with workflow" icon="Workflow" quiet onPress={() => {
-        if (workspaces.length === 1) launch(workspaces[0].id);
-        else setChoosing(value => !value);
-      }} />
-    </View>
-    {choosing && <View style={styles.row}>
-      <Text style={styles.muted}>Choose a workspace:</Text>
-      {workspaces.map(item => <WorkspaceChoice key={item.key} item={item} choose={launch} />)}
-    </View>}
-  </View>;
+function AgentWorkflowPill({ agent, client }: { agent: AgentRef; client: PluginClientContext }) {
+  const workspaceId = useAgent(agent, snapshot => snapshot.workspaceId);
+  useEffect(() => {
+    if (!workspaceId) return;
+    const key = agent.key;
+    let current = registered.get(key);
+    if (!current) {
+      const registration = client.addComposerPill({
+        id: "run-with-workflow-pill", agentId: agent.id, workspaceId,
+        button: {
+          title: "Run with workflow", icon: "Workflow",
+          behavior: { kind: "action", onPress: () => openWorkflowFromChat(client, workspaceId, agent.id) },
+        },
+      });
+      current = { count: 0, remove: () => registration.remove() };
+      registered.set(key, current);
+    }
+    current.count++;
+    return () => {
+      const entry = registered.get(key);
+      if (!entry || --entry.count > 0) return;
+      entry.remove();
+      registered.delete(key);
+    };
+  }, [agent.id, agent.key, client, workspaceId]);
+  return null;
+}
+
+export function ChatWorkflowLauncher({ hostId, client }: { hostId: string; client: PluginClientContext }) {
+  const agents = useAgents({ hosts: [hostId], where: agent => !agent.background });
+  return <>{agents.map(agent => <AgentWorkflowPill key={agent.key} agent={agent} client={client} />)}</>;
 }

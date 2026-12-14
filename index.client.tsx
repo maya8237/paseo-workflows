@@ -46,11 +46,8 @@ export default function contribute(client: PluginClientContext) {
       workspaceLayout.open({ panelId: "workflows" });
     },
   });
-  client.addComposerItem({ id: "run-with-workflow", Component: props =>
-    <WorkflowTheme theme={props.theme}><ChatWorkflowLauncher hostId={props.host.id}
-      open={(workspaceId, objective) => client.workspaceLayout(workspaceId).open({
-        panelId: "workflows", params: { newRun: "1", objective },
-      })} /></WorkflowTheme>,
+  client.addComposerItem({ id: "run-with-workflow-registrar", Component: props =>
+    <ChatWorkflowLauncher hostId={props.host.id} client={client} />,
   });
   client.addSlashCommand({ name: "workflow", description: "Run a saved workflow", argumentHint: "task (optional)",
     context: "agent", onSubmit({ workspaceLayout, args }) {

@@ -30,7 +30,7 @@ Supported discovery locations: Claude configuration directory (CLAUDE_CONFIG_DIR
 
 Use **Library → Per-project settings** to override agent provider, model, instructions, and skills, and to set different check commands for each Paseo project. One-run agent overrides take precedence. Use **Share or import** in the Editor to copy a portable JSON bundle with the selected workflow, called workflows, agents, skills, and hooks. Import creates copies for conflicting IDs and clears project scope so the recipient can choose their own project.
 
-In a normal chat, choose **Run with workflow** by the composer (or use `/workflow`) to open the run form with your draft message as the task. A run started by a chat agent sends a notification that opens **Runs** with that run selected. A workflow agent’s question opens its Paseo chat from a notification and appears in Run activity. A reviewer that omits its APPROVE or BLOCK verdict is prompted again in the same agent chat.
+In an agent chat, choose the **Run with workflow** pill above the message box to open the run form for that chat’s workspace with your draft message as the task. `/workflow` is also available as a chat command. A run started by a chat agent sends a notification that opens **Runs** with that run selected. A workflow agent’s question opens its Paseo chat from a notification and appears in Run activity. A reviewer that omits its APPROVE or BLOCK verdict is prompted again in the same agent chat.
 
 ## Worktree folders and automatic runs
 
