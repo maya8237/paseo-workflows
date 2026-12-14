@@ -24,7 +24,7 @@ function VariableEditor({ value, save }: { value: ProjectConfig["variables"]; sa
     }
   };
   return <Section title="Project variables">
-    <Text style={styles.muted}>Enter a JSON object with any project-specific values. Agents receive this dictionary as task context. Use {"{{project.key}}"} in agent instructions, skills, hooks, or node commands to insert a value. Do not store secrets here.</Text>
+    <Text style={styles.muted}>Enter a JSON object with any project-specific values. For example, {JSON.stringify({ packageManager: "pnpm" })} makes {"{{project.packageManager}}"} expand to pnpm in agent instructions, skills, hooks, and node commands. Agents also receive the dictionary as task context. Do not store secrets here.</Text>
     <Field label="Variables (JSON)" value={text} edit={setText} multiline placeholder={'{\n  "packageManager": "npm",\n  "lintScript": "lint"\n}'} />
     {error && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error}</Text>}
     <View style={styles.row}>
