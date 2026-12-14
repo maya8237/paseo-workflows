@@ -369,13 +369,9 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
   return (
     <View style={{ position: "relative", minWidth: 0 }}>
       <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel, overflow: "hidden" }}>
-        <View style={[styles.row, { paddingHorizontal: 14, paddingVertical: 10, justifyContent: "space-between",
+        <View style={[styles.row, { paddingHorizontal: 10, paddingVertical: 7, justifyContent: "flex-end",
           borderBottomWidth: 1, borderColor: colors.border }]}>
-          <View style={[styles.row, { flexShrink: 1 }]}>
-            <Icon name="Workflow" size={16} color={colors.accent} />
-            <Text style={[styles.heading, { flexShrink: 1 }]} numberOfLines={1}>{workflow.name}</Text>
-            {!workflow.enabled && <Text style={styles.caption}>Off</Text>}
-          </View>
+          {!workflow.enabled && <Text style={styles.caption}>Off</Text>}
           <View style={styles.row}>
             <Action label="Settings" icon="Settings2" quiet active={inspectorOpen && !selected}
               onPress={() => { select(null); setInspectorOpen(value => selected ? true : !value); setAdding(false); }} />

@@ -12,7 +12,6 @@ import { Runs } from "./runs";
 import type { Schedule } from "../shared/schedules";
 import { Schedules } from "./schedules";
 import { RunSetup, type WorkspaceTarget } from "./run-setup";
-import { useSelectedProject } from "./projects";
 import { useWorkflowTheme } from "./theme";
 import { WorkflowPicker } from "./workflow-picker";
 import { integrationSettings } from "../shared/integrations";
@@ -23,6 +22,19 @@ import { useIntegrationCredentials } from "./integrations";
 
 type Tab = "Editor" | "Runs" | "Library" | "Settings";
 const tabs = { Editor: "Workflow", Runs: "List", Library: "Library", Settings: "Settings2" } satisfies Record<Tab, string>;
+
+function EditorMenuItem({ label, icon, onPress, disabled }: {
+  label: string; icon: string; onPress: () => void; disabled?: boolean;
+}) {
+  const { colors, styles, focus } = useWorkflowTheme();
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }}
+    disabled={disabled} onPress={onPress} style={({ pressed }) => [focus, { flexDirection: "row", alignItems: "center",
+      gap: 10, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 6,
+      backgroundColor: pressed ? colors.field : "transparent", opacity: disabled ? 0.45 : 1 }]}>
+    <Icon name={icon} size={15} color={colors.muted} />
+    <Text style={styles.body}>{label}</Text>
+  </Pressable>;
+}
 
 export function WorkflowPanel({ workspaceId, navigation, host, params }: {
   workspaceId?: string; navigation?: PluginHostNavigationActions; host: PluginHostProps["host"];
@@ -52,6 +64,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
   const [shareText, setShareText] = useState("");
   const [importText, setImportText] = useState("");
   const [showHidden, setShowHidden] = useState(false);
+  const [editorMenu, setEditorMenu] = useState(false);
   const [managing, setManaging] = useState(false);
   const [draft, setDraft] = useState<{ catalog: Catalog; revision: string } | null>(null);
   const [selected, select] = useState("");
@@ -77,7 +90,6 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
   const hiddenCount = visible.filter(item => item.hidden).length;
   const picker = visible.filter(item => showHidden || !item.hidden);
   const selectedWorkflow = picker.find(item => item.id === selected) ?? picker[0];
-  const projectName = useSelectedProject(hostId, selectedWorkflow?.projectId)?.displayName;
   const edit = (catalog: Catalog) => {
     if (!saving.current && snapshot) {
       setDraft(previous => ({ catalog, revision: previous?.revision ?? snapshot.revision }));
@@ -108,6 +120,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
     }
   };
   const setup = () => {
+    setEditorMenu(false);
     setEditingSchedule(undefined);
     setInitialRunInput(undefined);
     setScheduleByDefault(false);
@@ -143,7 +156,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
       <View accessibilityRole="tablist" accessibilityLabel="Workflows tabs"
         style={[styles.row, { gap: 4, borderBottomWidth: 1, borderColor: colors.border }]}>
         {(Object.keys(tabs) as Tab[]).map(item => <Pressable key={item} accessibilityRole="tab" aria-selected={item === tab}
-          onPress={() => { setTab(item); setAdding(false); if (item === "Runs") setNewRun(false); }}
+          onPress={() => { setTab(item); setAdding(false); setEditorMenu(false); if (item === "Runs") setNewRun(false); }}
           style={[styles.row, focus, { paddingHorizontal: 13, paddingVertical: 10, gap: 7,
             borderBottomWidth: 2, borderColor: item === tab ? colors.accent : "transparent" }]}>
           <Icon name={tabs[item]} size={15} color={item === tab ? colors.text : colors.muted} />
@@ -159,26 +172,41 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
         <View style={styles.row}><Action label="Back to editor" icon="ArrowLeft" onPress={() => setManaging(false)} /></View>
         <WorkflowSettings />
       </> : <>
-        <View style={[styles.row, { alignItems: "flex-start" }]}>
+        <View style={[styles.row, { alignItems: "flex-start", justifyContent: "space-between", zIndex: 40 }]}>
           {picker.length > 0 && <View style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%" }}>
-            <WorkflowPicker workflows={picker} selected={selectedWorkflow} choose={select} empty="No visible workflows." />
+            <WorkflowPicker workflows={picker} selected={selectedWorkflow} compact
+              choose={id => { select(id); setSharing(false); setAdding(false); setEditorMenu(false); }} empty="No visible workflows." />
           </View>}
-          {hiddenCount > 0 && <Action label={showHidden ? "Show visible only" : `Show hidden (${hiddenCount})`}
-            icon={showHidden ? "EyeOff" : "Eye"} quiet onPress={() => setShowHidden(value => !value)} />}
-          <Action label="Run workflow" icon="Play" primary
-            accessibilityLabel={selectedWorkflow ? `Run ${selectedWorkflow.name}` : "Run selected workflow"}
-            disabled={!selectedWorkflow?.enabled || Boolean(draft) || Boolean(connectionError)} onPress={setup} />
-          <Action label="New workflow" icon="Plus" active={adding} onPress={() => { setDuplicateSource(""); setAdding(value => !value); }} />
-          <Action label="Share or import" icon="Share2" active={sharing} onPress={() => {
-            setSharing(value => !value);
-            if (selectedWorkflow && library) {
-              try { setShareText(exportWorkflow(library, selectedWorkflow.id)); setError(""); }
-              catch (problem) { setError(String(problem)); }
-            }
-          }} />
-          <Action label="History & bulk" icon="History" quiet disabled={Boolean(draft)} onPress={() => setManaging(true)} />
+          <View style={styles.row}>
+            <Action label="Run workflow" icon="Play" primary
+              accessibilityLabel={selectedWorkflow ? `Run ${selectedWorkflow.name}` : "Run selected workflow"}
+              disabled={!selectedWorkflow?.enabled || Boolean(draft) || Boolean(connectionError)} onPress={setup} />
+            <View style={{ position: "relative", zIndex: 50 }}>
+              <Action label="More" icon="Ellipsis" accessibilityLabel="More workflow actions" active={editorMenu}
+                onPress={() => setEditorMenu(value => !value)} />
+              {editorMenu && <View style={{ position: "absolute", top: 40, right: 0, width: 190, padding: 7, gap: 4,
+                borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel,
+                boxShadow: "0 8px 28px rgba(0,0,0,0.14)" }}>
+                <EditorMenuItem label={adding ? "Close new workflow" : "New workflow"} icon="Plus" onPress={() => {
+                  setEditorMenu(false); setDuplicateSource(""); setSharing(false); setAdding(value => !value);
+                }} />
+                <EditorMenuItem label={sharing ? "Close sharing" : "Share or import"} icon="Share2" onPress={() => {
+                  setEditorMenu(false); setAdding(false); setSharing(value => !value);
+                  if (!sharing && selectedWorkflow) {
+                    try { setShareText(exportWorkflow(library, selectedWorkflow.id)); setError(""); }
+                    catch (problem) { setError(String(problem)); }
+                  }
+                }} />
+                {hiddenCount > 0 && <EditorMenuItem label={showHidden ? "Show visible only" : `Show hidden (${hiddenCount})`}
+                  icon={showHidden ? "EyeOff" : "Eye"} onPress={() => { setEditorMenu(false); setShowHidden(value => !value); }} />}
+                <EditorMenuItem label="History & bulk" icon="History" disabled={Boolean(draft)}
+                  onPress={() => { setEditorMenu(false); setAdding(false); setSharing(false); setManaging(true); }} />
+              </View>}
+            </View>
+          </View>
         </View>
         {sharing && <Section title="Share workflows">
+          <View style={[styles.row, { justifyContent: "flex-end" }]}><Action label="Close" icon="X" quiet onPress={() => setSharing(false)} /></View>
           <Text style={styles.muted}>Copy this bundle to share the selected workflow. It includes called workflows and their custom node definitions, agents, skills, and hooks. Review instructions before sharing.</Text>
           <ScrollView style={{ maxHeight: 180 }}><Text selectable style={styles.muted}>{shareText}</Text></ScrollView>
           <Field label="Paste a workflow bundle" value={importText} edit={setImportText} multiline
@@ -195,6 +223,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
         </Section>}
         {adding && <Section title="New workflow">
           <View style={styles.stack}>
+            <View style={[styles.row, { justifyContent: "flex-end" }]}><Action label="Close" icon="X" quiet onPress={() => setAdding(false)} /></View>
             <Action label="Create empty workflow" icon="Plus" onPress={() => add("empty")} />
             <Text style={styles.muted}>Or choose a workflow to duplicate:</Text>
             <WorkflowPicker workflows={library.workflows} selected={library.workflows.find(item => item.id === duplicateSource)}
@@ -204,7 +233,6 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
           </View>
         </Section>}
         {selectedWorkflow ? <>
-          <Text style={styles.muted}>{selectedWorkflow.projectId ? projectName ?? "Paseo project" : "Global workflow"}</Text>
           <FlowEditor key={selectedWorkflow.id} hostId={hostId} workspace={workspace} workflow={selectedWorkflow} catalog={library}
             edit={workflow => edit({ ...library, workflows: library.workflows.map(item => item.id === workflow.id ? workflow : item) })}
             wide={width >= 920} copy={() => add(selectedWorkflow.kind, selectedWorkflow)}

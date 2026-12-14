@@ -13,12 +13,13 @@ export function sortWorkflows(workflows: readonly Workflow[]): Workflow[] {
   return [...workflows].sort((a, b) => workflowNames.compare(a.name, b.name) || a.id.localeCompare(b.id));
 }
 
-export function WorkflowPicker({ workflows, selected, choose, empty, disabled }: {
+export function WorkflowPicker({ workflows, selected, choose, empty, disabled, compact }: {
   workflows: readonly Workflow[];
   selected?: Workflow;
   choose: (id: string) => void;
   empty: string;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   const { colors, styles } = useWorkflowTheme();
   const [open, setOpen] = useState(false);
@@ -27,7 +28,7 @@ export function WorkflowPicker({ workflows, selected, choose, empty, disabled }:
 
   const filtered = sortWorkflows(workflows.filter(item => workflowLabel(item).toLowerCase().includes(query.trim().toLowerCase())));
   return <View style={{ gap: 6, minWidth: 0, alignSelf: "flex-start", maxWidth: "100%" }}>
-    <Action label={selected ? `Workflow: ${workflowLabel(selected)}` : "Choose a workflow"}
+    <Action label={selected ? compact ? `${workflowLabel(selected)}${selected.projectId ? " · Project" : ""}` : `Workflow: ${workflowLabel(selected)}` : "Choose a workflow"}
       icon={open ? "ChevronUp" : "ChevronDown"} active={open} disabled={disabled}
       onPress={() => { setOpen(value => !value); search(""); }} />
     {open && <View style={{ padding: 8, gap: 8, borderRadius: 8, borderWidth: 1,
