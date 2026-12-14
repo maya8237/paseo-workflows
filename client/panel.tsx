@@ -5,6 +5,7 @@ import { useRpc, useSettings, useSubscription, useWorkspace, type PluginHostNavi
 import { catalogIssue, type WorkflowTemplate, type Catalog, type Workflow } from "../shared/builder";
 import { saveCatalog, watchCatalog, type CatalogSnapshot } from "../shared/catalog";
 import { FlowEditor, Library, makeWorkflow } from "./builder";
+import { ProjectConfiguration } from "./project-config";
 import { Action, Field, Section } from "./controls";
 import { Runs } from "./runs";
 import type { Schedule } from "../shared/schedules";
@@ -19,8 +20,8 @@ import type { RunInput } from "../shared/workflow";
 import { exportWorkflow, importWorkflow } from "../shared/share";
 import { useIntegrationCredentials } from "./integrations";
 
-type Tab = "Runs" | "Editor" | "Library";
-const tabs = { Runs: "List", Editor: "Workflow", Library: "Library" } satisfies Record<Tab, string>;
+type Tab = "Runs" | "Editor" | "Library" | "Projects";
+const tabs = { Runs: "List", Editor: "Workflow", Library: "Library", Projects: "FolderGit2" } satisfies Record<Tab, string>;
 
 export function WorkflowPanel({ workspaceId, navigation, host, params }: {
   workspaceId?: string; navigation?: PluginHostNavigationActions; host: PluginHostProps["host"];
@@ -206,7 +207,9 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
           <Text style={styles.body}>{hiddenCount ? "Choose Show hidden to reveal them." : "Create a workflow to get started."}</Text>
         </Section>}
       </>}
-      {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} hostId={hostId} wide={width >= 800} />}
+      {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} wide={width >= 800} />}
+      {tab === "Projects" && library && <ProjectConfiguration catalog={library} edit={edit} cwd={workspace?.directory}
+        hostId={hostId} wide={width >= 800} initialProjectId={workspace?.projectId} />}
       {tab === "Runs" && (newRun ? library && <RunSetup catalog={library} hostId={hostId} workspace={workspace}
         initialWorkflow={initialWorkflow} initialInput={initialRunInput} initialObjective={initialObjective} initialSchedule={editingSchedule} scheduleByDefault={scheduleByDefault} unsaved={Boolean(draft)}
         scheduled={() => setNewRun(false)}

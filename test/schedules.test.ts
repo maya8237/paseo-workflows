@@ -195,7 +195,7 @@ test("plugin schedule save and enable validate required inputs across call route
   const child = { ...template("empty", "child", "Child"), inputs: [{ id: "item", name: "Issue key", required: true }] };
   values.workflows = [parent, child, template("empty", "local", "Local"), template("gitlab", "delivery", "Delivery"),
     { ...template("empty", "scoped", "Scoped"), projectId: "project-1" }];
-  values.projectConfigs = [{ projectId: "project-1", variables: {}, agents: [], checks: [], workflows: [{
+  values.projectConfigs = [{ projectId: "project-1", variables: {}, agents: [], skills: [], hooks: [], customNodes: [], checks: [], workflows: [{
     ...values.workflows[4], inputs: [{ id: "ticket", name: "Project ticket", required: true }],
   }] }];
   const handlers = new Map<string, (input: unknown, context: PluginHandlerContext) => Promise<unknown>>();

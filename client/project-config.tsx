@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { projectConfig, type AgentConfig, type Catalog, type ProjectConfig, type Workflow } from "../shared/builder";
+import { projectConfig, type Catalog, type ProjectConfig, type Workflow } from "../shared/builder";
 import { catalogForProject } from "../shared/project-config";
-import { AgentFields } from "./agent-fields";
-import { FlowEditor } from "./builder";
+import { FlowEditor, Library } from "./builder";
 import { Action, Field, Section } from "./controls";
 import { ProjectChoices } from "./projects";
 import { useWorkflowTheme } from "./theme";
@@ -34,23 +33,17 @@ function VariableEditor({ value, save }: { value: ProjectConfig["variables"]; sa
   </Section>;
 }
 
-export function ProjectConfiguration({ catalog, edit, hostId, cwd, wide }: {
-  catalog: Catalog; edit: (catalog: Catalog) => void; hostId: string; cwd?: string; wide: boolean;
+export function ProjectConfiguration({ catalog, edit, hostId, cwd, wide, initialProjectId }: {
+  catalog: Catalog; edit: (catalog: Catalog) => void; hostId: string; cwd?: string; wide: boolean; initialProjectId?: string;
 }) {
   const { styles } = useWorkflowTheme();
-  const [projectId, selectProject] = useState("");
-  const [agentId, selectAgent] = useState("");
+  const [projectId, selectProject] = useState(initialProjectId ?? "");
+  const [section, setSection] = useState<"variables" | "library" | "workflows">("variables");
   const [workflowId, selectWorkflow] = useState("");
   const config: ProjectConfig = catalog.projectConfigs.find(item => item.projectId === projectId)
-    ?? { projectId, variables: {}, agents: [], workflows: [], checks: [] };
+    ?? { projectId, variables: {}, agents: [], skills: [], hooks: [], customNodes: [], workflows: [], checks: [] };
   const save = (next: ProjectConfig) => edit({ ...catalog, projectConfigs: [
     ...catalog.projectConfigs.filter(item => item.projectId !== projectId), next,
-  ] });
-
-  const agent = catalog.agents.find(item => item.id === agentId);
-  const agentOverride = config.agents.find(item => item.id === agentId);
-  const setAgent = (next: AgentConfig) => save({ ...config, agents: [
-    ...config.agents.filter(item => item.id !== next.id), next,
   ] });
 
   const available = catalog.workflows.filter(item => !item.projectId || item.projectId === projectId);
@@ -74,24 +67,20 @@ export function ProjectConfiguration({ catalog, edit, hostId, cwd, wide }: {
   };
 
   return <View style={styles.stack}>
-    <Section title="Project configuration">
-      <Text style={styles.muted}>Set variables, agent settings, and complete workflow overrides for a project. Run-only agent overrides take precedence.</Text>
-      <ProjectChoices hostId={hostId} value={projectId} choose={id => { selectProject(id); selectAgent(""); selectWorkflow(""); }} />
+    <Section title="Project settings">
+      <Text style={styles.muted}>Choose a Paseo project, then customize its variables, library items, and workflows. Changes here apply only to runs in that project. Run-only agent overrides take precedence.</Text>
+      <ProjectChoices hostId={hostId} value={projectId} choose={id => { selectProject(id); selectWorkflow(""); }} />
     </Section>
     {projectId && <>
-      <VariableEditor key={projectId} value={config.variables} save={variables => save({ ...config, variables })} />
-      <Section title="Agents in this project">
-        <View style={styles.row}>{catalog.agents.filter(item => !item.hidden).map(item =>
-          <Action key={item.id} label={config.agents.some(entry => entry.id === item.id) ? `${item.name} · Project settings` : item.name}
-            active={agentId === item.id} onPress={() => selectAgent(item.id)} />)}</View>
-        {agent && <>
-          <AgentFields key={`${projectId}/${agentId}`} value={agentOverride ?? agent} skills={catalog.skills} cwd={cwd}
-            edit={setAgent} />
-          {agentOverride && <Action label="Use library agent settings" icon="RotateCcw" quiet
-            onPress={() => save({ ...config, agents: config.agents.filter(item => item.id !== agentId) })} />}
-        </>}
-      </Section>
-      <Section title="Workflows in this project">
+      <View style={styles.row}>
+        <Action label="Variables" active={section === "variables"} onPress={() => setSection("variables")} />
+        <Action label="Agents, skills, hooks & nodes" active={section === "library"} onPress={() => setSection("library")} />
+        <Action label="Workflows" active={section === "workflows"} onPress={() => setSection("workflows")} />
+      </View>
+      {section === "variables" && <VariableEditor key={projectId} value={config.variables} save={variables => save({ ...config, variables })} />}
+      {section === "library" && <Library key={projectId} catalog={effectiveCatalog} edit={edit} cwd={cwd} wide={wide}
+        project={{ config, save }} />}
+      {section === "workflows" && <Section title="Workflows in this project">
         <Text style={styles.muted}>Choose a workflow to override any of its settings, nodes, hooks, commands, inputs, or agent assignments for this project. Other projects keep the shared workflow.</Text>
         <WorkflowPicker workflows={available} selected={sharedWorkflow} choose={selectWorkflow} empty="No workflows are available in this project." />
         {sharedWorkflow && !workflowOverride && <Action label="Customize workflow for this project" icon="Pencil"
@@ -102,7 +91,7 @@ export function ProjectConfiguration({ catalog, edit, hostId, cwd, wide }: {
           <FlowEditor key={`${projectId}/${workflowId}`} workflow={workflowOverride} catalog={effectiveCatalog}
             hostId={hostId} wide={wide} lockScope edit={setWorkflow} />
         </>}
-      </Section>
+      </Section>}
     </>}
   </View>;
 }

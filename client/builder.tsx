@@ -8,7 +8,7 @@ import { migrateWorkflowGraph, type GraphNode } from "../shared/graph";
 import { stepIcons } from "./canvas";
 import {
   agentStages, commandStages, stageLabel, template, workflowAvailable, workflowNodes,
-  type WorkflowTemplate, type Agent, type Catalog, type Command, type CustomNode, type Hook, type IfCheck, type Skill, type Stage, type Step, type Workflow,
+  type WorkflowTemplate, type Agent, type Catalog, type Command, type CustomNode, type Hook, type IfCheck, type Skill, type Stage, type Step, type Workflow, type ProjectConfig,
 } from "../shared/builder";
 import { executeStep, type RunInput } from "../shared/workflow";
 import { Action, Checklist, Choices, Field, Section, Toggle } from "./controls";
@@ -16,7 +16,6 @@ import { useWorkflowTheme } from "./theme";
 import { ProviderLibrary } from "./provider-library";
 import { AgentFields } from "./agent-fields";
 import { ProjectChoices } from "./projects";
-import { ProjectConfiguration } from "./project-config";
 import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { integrationSettings } from "../shared/integrations";
 import { useIntegrationCredentials, WorkflowIntegrationWarning } from "./integrations";
@@ -94,6 +93,8 @@ const addOrRemove = (ids: string[], id: string) => ids.includes(id) ? ids.filter
 const commandDefaults = (): Command => ({ executable: "", args: [], timeoutSeconds: 120 });
 const replace = <T extends { id: string }>(items: T[], next: T): T[] =>
   items.map(item => item.id === next.id ? next : item);
+const upsert = <T extends { id: string }>(items: T[], next: T): T[] =>
+  items.some(item => item.id === next.id) ? replace(items, next) : [...items, next];
 
 const stepDescriptions: Record<Stage, string> = {
   fetch: "Fetch an issue, page, or merge request as structured context for all following agents and called workflows. No planning or file edits.",
@@ -634,11 +635,12 @@ const categories = {
   nodes: { title: "Nodes", icon: "Blocks", add: "Add node", hint: "Build a reusable node with an agent, commands, or both. Adding it to a workflow creates an editable copy." },
 } satisfies Record<LibraryKind, { title: string; icon: string; add: string; hint: string }>;
 
-export function Library({ catalog, edit, cwd, wide, hostId }: {
-  catalog: Catalog; edit: (next: Catalog) => void; cwd?: string; wide: boolean; hostId: string;
+export function Library({ catalog, edit, cwd, wide, project }: {
+  catalog: Catalog; edit: (next: Catalog) => void; cwd?: string; wide: boolean;
+  project?: { config: ProjectConfig; save: (next: ProjectConfig) => void };
 }) {
   const { colors, styles, focus } = useWorkflowTheme();
-  const [source, setSource] = useState<"workflow" | "provider" | "project">("workflow");
+  const [source, setSource] = useState<"workflow" | "provider">("workflow");
   const [kind, setKind] = useState<LibraryKind>("agents");
   const [id, select] = useState<string | null>(null);
   const agents = catalog.agents;
@@ -650,7 +652,7 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
   const selectedHook = kind === "hooks" ? hooks.find(hook => hook.id === id) : undefined;
   const selectedNode = kind === "nodes" ? customNodes.find(node => node.id === id) : undefined;
   const visibleAgents = agents.filter(agent => !agent.hidden);
-  const items = kind === "agents" ? visibleAgents : kind === "nodes" ? customNodes : catalog[kind];
+  const items = kind === "agents" ? project ? agents : visibleAgents : kind === "nodes" ? customNodes : catalog[kind];
   const entry = selectedAgent ?? selectedSkill ?? selectedHook ?? selectedNode;
   const category = categories[kind];
   const configuredSteps = (flow: Workflow) => flow.graph ? flow.graph.nodes.flatMap(node => node.kind === "legacy-delivery" ? node.steps ?? [] : [node.step]) : flow.steps;
@@ -666,10 +668,14 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
         .map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`)),
         ...customNodes.filter(node => [...node.step.before, ...node.step.after].includes(id ?? "")).map(node => `Node ${node.name}`)]
         : [];
-  const updateAgent = (next: Agent) => edit({ ...catalog, agents: replace(agents, next) });
-  const updateSkill = (next: Skill) => edit({ ...catalog, skills: replace(skills, next) });
-  const updateHook = (next: Hook) => edit({ ...catalog, hooks: replace(hooks, next) });
-  const updateNode = (next: CustomNode) => edit({ ...catalog, customNodes: replace(customNodes, next) });
+  const updateAgent = (next: Agent) => project ? project.save({ ...project.config,
+    agents: upsert(project.config.agents, next) }) : edit({ ...catalog, agents: replace(agents, next) });
+  const updateSkill = (next: Skill) => project ? project.save({ ...project.config,
+    skills: upsert(project.config.skills, next) }) : edit({ ...catalog, skills: replace(skills, next) });
+  const updateHook = (next: Hook) => project ? project.save({ ...project.config,
+    hooks: upsert(project.config.hooks, next) }) : edit({ ...catalog, hooks: replace(hooks, next) });
+  const updateNode = (next: CustomNode) => project ? project.save({ ...project.config,
+    customNodes: upsert(project.config.customNodes, next) }) : edit({ ...catalog, customNodes: replace(customNodes, next) });
   const add = () => {
     const key = makeId(kind === "nodes" ? customNodes : catalog[kind], kind);
     if (kind === "agents") edit({ ...catalog, agents: [...agents, { id: key, name: "New agent", provider: "codex", mode: "", instructions: "", skills: [] }] });
@@ -690,7 +696,7 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
 
   return (
     <View style={styles.stack}>
-      {source !== "project" && <View accessibilityRole="tablist" accessibilityLabel="Library categories"
+      <View accessibilityRole="tablist" accessibilityLabel="Library categories"
         style={[styles.row, { borderBottomWidth: 1, borderColor: colors.border, gap: 12 }]}>
         {(["agents", "skills", "hooks", ...(source === "workflow" ? ["nodes" as const] : [])] as const).map(key => {
           const selected = kind === key;
@@ -703,18 +709,16 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
             <Text style={[styles.body, { color: selected ? colors.accentText : colors.muted, fontWeight: "700" }]}>{categories[key].title}</Text>
           </Pressable>;
         })}
-      </View>}
-      <View style={styles.row}>
-        <Action label="Workflow library" active={source === "workflow"} onPress={() => setSource("workflow")} />
-        <Action label="Per-project settings" active={source === "project"} onPress={() => setSource("project")} />
-        <Action label="From providers" active={source === "provider"} onPress={() => { if (kind === "nodes") setKind("agents"); setSource("provider"); }} />
       </View>
-      {source === "project" ? <ProjectConfiguration catalog={catalog} edit={edit} hostId={hostId} cwd={cwd} wide={wide} />
-        : source === "provider" ? <ProviderLibrary kind={kind === "nodes" ? "agents" : kind} cwd={cwd} /> : <>
-      <Text style={styles.muted}>Create workflow agents, skills, hooks, and reusable nodes here. A node can use an existing agent and its skills, commands, or both. Adding a library node to a workflow creates an editable copy.</Text>
+      {!project && <View style={styles.row}>
+        <Action label="Workflow library" active={source === "workflow"} onPress={() => setSource("workflow")} />
+        <Action label="From providers" active={source === "provider"} onPress={() => { if (kind === "nodes") setKind("agents"); setSource("provider"); }} />
+      </View>}
+      {source === "provider" && !project ? <ProviderLibrary kind={kind === "nodes" ? "agents" : kind} cwd={cwd} /> : <>
+      <Text style={styles.muted}>{project ? "Choose an item to customize it for this project. Other projects keep the shared version. Reusable node changes apply when you add that node later; edit existing node copies under Workflows." : "Create workflow agents, skills, hooks, and reusable nodes here. A node can use an existing agent and its skills, commands, or both. Adding a library node to a workflow creates an editable copy."}</Text>
       <View style={wide ? styles.split : styles.stack}>
         <View style={[styles.section, wide && { width: 242 }, { gap: 9, padding: 12 }]}>
-          <View style={styles.row}><Action label={category.add} icon="Plus" primary onPress={add} /></View>
+          {!project && <View style={styles.row}><Action label={category.add} icon="Plus" primary onPress={add} /></View>}
           {!items.length && <Text style={styles.muted}>No {kind} yet.</Text>}
           {items.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: id === item.id }}
             onPress={() => select(item.id)} style={({ pressed }) => [focus, {
@@ -722,7 +726,7 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
               backgroundColor: id === item.id || pressed ? colors.accentSoft : colors.field,
             }]}>
             <Icon name={category.icon} size={15} color={id === item.id ? colors.accent : colors.muted} />
-            <Text style={[styles.body, { flex: 1, fontWeight: "600" }]} numberOfLines={1}>{item.name}</Text>
+            <Text style={[styles.body, { flex: 1, fontWeight: "600" }]} numberOfLines={1}>{item.name}{project?.config[kind === "nodes" ? "customNodes" : kind].some(saved => saved.id === item.id) ? " · Project" : ""}</Text>
             <Icon name="ChevronRight" size={14} color={colors.muted} />
           </Pressable>)}
         </View>
@@ -776,10 +780,12 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
             <StepHooks step={selectedNode.step} hooks={hooks}
               edit={next => updateNode({ ...selectedNode, step: { ...next, stage: "custom" } })} />
           </>}
-          {entry && <>
+          {entry && (project ? (project.config[kind === "nodes" ? "customNodes" : kind].some(item => item.id === id) && <Action label="Use shared settings" icon="RotateCcw" quiet onPress={() => project.save({ ...project.config,
+            [kind === "nodes" ? "customNodes" : kind]: project.config[kind === "nodes" ? "customNodes" : kind].filter(item => item.id !== id),
+          })} />) : <>
             {usedBy.length > 0 && <Text style={styles.muted}>Used by {usedBy.join(", ")}. Detach these references before removing.</Text>}
             <Action label="Remove from library" disabled={usedBy.length > 0} onPress={remove} />
-          </>}
+          </>)}
         </View>
       </View>
       </>}

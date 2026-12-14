@@ -61,6 +61,29 @@ test("project variables and full workflow settings apply only to their project",
   assert.equal(catalog.workflows[0].rounds, 5);
 });
 
+test("project skill, hook, and reusable node settings apply only to that project", () => {
+  const workflow = template("empty", "example", "Example");
+  const sharedSkill = { id: "style", name: "Style", instructions: "Use shared style" };
+  const sharedHook = { id: "lint", name: "Lint", enabled: true,
+    command: { executable: "npm", args: ["run", "lint"], timeoutSeconds: 120 } };
+  const sharedNode = { id: "inspect", name: "Inspect", step: { stage: "custom" as const,
+    enabled: true, agentId: "reviewer", before: ["lint"], after: [], commands: [], instructions: "Shared check" } };
+  const catalog = workflowLibrary.schema.parse({ workflows: [workflow], agents: defaultAgents,
+    skills: [sharedSkill], hooks: [sharedHook], customNodes: [sharedNode], projectConfigs: [{
+      projectId: "repo-a", variables: { manager: "pnpm" },
+      skills: [{ ...sharedSkill, instructions: "Use project style" }],
+      hooks: [{ ...sharedHook, command: { ...sharedHook.command, executable: "{{project.manager}}" } }],
+      customNodes: [{ ...sharedNode, step: { ...sharedNode.step, instructions: "Project check" } }],
+    }] });
+  assert.equal(catalogIssue(catalog), undefined);
+  const local = catalogForProject(catalog, "repo-a");
+  assert.equal(local.skills[0].instructions, "Use project style");
+  assert.equal(local.hooks[0].command.executable, "pnpm");
+  assert.equal(local.customNodes[0].step.instructions, "Project check");
+  assert.equal(catalogForProject(catalog, "repo-b"), catalog);
+  assert.equal(catalog.hooks[0].command.executable, "npm");
+});
+
 test("project workflow overrides reject broken references", () => {
   const shared = template("default", "repo", "Default");
   assert.throws(() => workflowLibrary.schema.parse({ workflows: [shared], agents: defaultAgents,

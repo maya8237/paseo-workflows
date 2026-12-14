@@ -104,13 +104,16 @@ export type Skill = z.infer<typeof skill>;
 export type Agent = z.infer<typeof agent>;
 export const agentConfig = agent.pick({
   id: true, provider: true, mode: true, instructions: true, skills: true, includeProviderSkills: true,
-});
+}).extend({ name: agent.shape.name.optional(), hidden: agent.shape.hidden.optional() });
 export type AgentConfig = z.infer<typeof agentConfig>;
 export const projectConfig = z.object({
   projectId: z.string().min(1).max(512),
   variables: z.record(z.string().min(1).max(100), z.json())
     .refine(value => JSON.stringify(value).length <= 32000, "Project variables must fit within 32,000 characters.").default({}),
   agents: z.array(agentConfig).max(100).default([]),
+  skills: z.array(skill).max(100).default([]),
+  hooks: z.array(hook).max(100).default([]),
+  customNodes: z.array(customNode).max(100).default([]),
   workflows: z.array(workflow).max(100).default([]),
   /** Older project configurations stored check commands separately. */
   checks: z.array(z.object({ workflowId: id, nodeId: id, commands: z.array(command).max(20) })).max(100).default([]),
@@ -272,6 +275,9 @@ export function catalogIssue(catalog: Catalog): string | undefined {
   }
   for (const config of catalog.projectConfigs) {
     if (new Set(config.agents.map(item => item.id)).size !== config.agents.length) return "Each project agent needs one override.";
+    if (new Set(config.skills.map(item => item.id)).size !== config.skills.length) return "Each project skill needs one override.";
+    if (new Set(config.hooks.map(item => item.id)).size !== config.hooks.length) return "Each project hook needs one override.";
+    if (new Set(config.customNodes.map(item => item.id)).size !== config.customNodes.length) return "Each project node needs one override.";
     if (new Set(config.workflows.map(item => item.id)).size !== config.workflows.length) return "Each project workflow needs one override.";
     if (new Set(config.checks.map(item => `${item.workflowId}/${item.nodeId}`)).size !== config.checks.length) {
       return "Each project check node needs one command set.";
@@ -280,6 +286,9 @@ export function catalogIssue(catalog: Catalog): string | undefined {
       if (!catalog.agents.some(agent => agent.id === item.id)) return "A project setting references a missing agent.";
       if (item.skills.some(id => !catalog.skills.some(skill => skill.id === id))) return "A project agent references a missing skill.";
     }
+    for (const item of config.skills) if (!catalog.skills.some(skill => skill.id === item.id)) return "A project setting references a missing skill.";
+    for (const item of config.hooks) if (!catalog.hooks.some(hook => hook.id === item.id)) return "A project setting references a missing hook.";
+    for (const item of config.customNodes) if (!catalog.customNodes.some(node => node.id === item.id)) return "A project setting references a missing node.";
     for (const item of config.workflows) {
       const shared = catalog.workflows.find(workflow => workflow.id === item.id);
       if (!shared) return "A project setting references a missing workflow.";
@@ -292,9 +301,12 @@ export function catalogIssue(catalog: Catalog): string | undefined {
         : flow?.steps.find(step => step.stage === item.nodeId);
       if (!step || !commandStages.has(step.stage)) return "A project check references a missing check node.";
     }
-    if (config.workflows.length) {
+    if (config.workflows.length || config.agents.length || config.skills.length || config.hooks.length || config.customNodes.length) {
       const effective = { ...catalog, projectConfigs: [],
         agents: catalog.agents.map(item => ({ ...item, ...config.agents.find(agent => agent.id === item.id) })),
+        skills: catalog.skills.map(item => config.skills.find(skill => skill.id === item.id) ?? item),
+        hooks: catalog.hooks.map(item => config.hooks.find(hook => hook.id === item.id) ?? item),
+        customNodes: catalog.customNodes.map(item => config.customNodes.find(node => node.id === item.id) ?? item),
         workflows: catalog.workflows.map(item => config.workflows.find(workflow => workflow.id === item.id) ?? item) };
       const issue = catalogIssue(effective);
       if (issue) return `Project ${config.projectId}: ${issue}`;

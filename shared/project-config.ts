@@ -17,6 +17,9 @@ export function catalogForProject(catalog: Catalog, projectId?: string): Catalog
   const config = catalog.projectConfigs.find(item => item.projectId === projectId);
   if (!config) return catalog;
   const agents = new Map(config.agents.map(item => [item.id, item]));
+  const skills = new Map(config.skills.map(item => [item.id, item]));
+  const hooks = new Map(config.hooks.map(item => [item.id, item]));
+  const customNodes = new Map(config.customNodes.map(item => [item.id, item]));
   const checks = new Map(config.checks.map(item => [`${item.workflowId}/${item.nodeId}`, item.commands]));
   const workflows = new Map(config.workflows.map(item => [item.id, item]));
   const commandFor = <T extends { executable: string; args: string[] }>(command: T): T => ({ ...command,
@@ -48,8 +51,15 @@ export function catalogForProject(catalog: Catalog, projectId?: string): Catalog
   return { ...catalog,
     agents: catalog.agents.map(agent => { const configured = { ...agent, ...agents.get(agent.id) };
       return { ...configured, instructions: expand(configured.instructions, config.variables) }; }),
-    skills: catalog.skills.map(skill => ({ ...skill, instructions: expand(skill.instructions, config.variables) })),
-    hooks: catalog.hooks.map(hook => ({ ...hook, command: commandFor(hook.command) })),
+    skills: catalog.skills.map(skill => { const configured = skills.get(skill.id) ?? skill;
+      return { ...configured, instructions: expand(configured.instructions, config.variables) }; }),
+    hooks: catalog.hooks.map(hook => { const configured = hooks.get(hook.id) ?? hook;
+      return { ...configured, command: commandFor(configured.command) }; }),
+    customNodes: catalog.customNodes.map(node => { const configured = customNodes.get(node.id) ?? node;
+      return { ...configured, step: { ...configured.step,
+        instructions: configured.step.instructions && expand(configured.step.instructions, config.variables),
+        commands: configured.step.commands.map(commandFor),
+      } }; }),
     workflows: catalog.workflows.map(workflowFor),
   };
 }
