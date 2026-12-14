@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useRpc, useSettings, useSubscription, useWorkspace, type PluginHostNavigationActions, type PluginHostProps } from "@getpaseo/plugin/client";
@@ -19,6 +19,7 @@ import { integrationDefaultVisible } from "../shared/integration-defaults";
 import type { RunInput } from "../shared/workflow";
 import { exportWorkflow, importWorkflow } from "../shared/share";
 import { useIntegrationCredentials } from "./integrations";
+import { consumeWorkflowLaunch, useWorkflowLaunch, type WorkflowLaunch } from "./workflow-launch";
 
 type Tab = "Editor" | "Runs" | "Library" | "Settings";
 const tabs = { Editor: "Workflow", Runs: "List", Library: "Library", Settings: "Settings2" } satisfies Record<Tab, string>;
@@ -44,16 +45,18 @@ export function WorkflowPanel({ workspaceId, navigation, host, params }: {
     id: snapshot.id, projectId: snapshot.projectId, directory: snapshot.directory, name: snapshot.title ?? snapshot.name,
   }), (left, right) => left?.id === right?.id && left?.projectId === right?.projectId &&
     left?.directory === right?.directory && left?.name === right?.name);
+  const launch = useWorkflowLaunch(workspaceId);
   return <Workbench key={`${workspaceId ?? host.id}/${params?.newRun ?? ""}/${params?.objective ?? ""}/${params?.runId ?? ""}/${params?.launchId ?? ""}`}
     workspace={workspace ?? undefined} initialNewRun={params?.newRun === "1"} initialObjective={String(params?.objective ?? "")}
-    initialRunId={typeof params?.runId === "string" ? params.runId : undefined}
+    initialRunId={typeof params?.runId === "string" ? params.runId : undefined} launch={launch} launchWorkspaceId={workspaceId}
     hostId={host.id} openAgent={navigation && (agentId => navigation.openAgent({ agentId, serverId: host.id }))} />;
 }
 
-function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjective, initialRunId }: {
+function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjective, initialRunId, launch, launchWorkspaceId }: {
   workspace?: WorkspaceTarget;
   hostId: string; openAgent?: (id: string) => void;
   initialNewRun?: boolean; initialObjective?: string; initialRunId?: string;
+  launch?: WorkflowLaunch; launchWorkspaceId?: string;
 }) {
   const { colors, styles, focus } = useWorkflowTheme();
   const [tab, setTab] = useState<Tab>(initialNewRun || initialRunId ? "Runs" : workspace ? "Editor" : "Runs");
@@ -70,11 +73,25 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
   const [selected, select] = useState("");
   const [error, setError] = useState("");
   const [newRun, setNewRun] = useState(Boolean(initialNewRun));
+  const [runFormKey, setRunFormKey] = useState(0);
+  const [runObjective, setRunObjective] = useState(initialObjective ?? "");
   const [editingSchedule, setEditingSchedule] = useState<Schedule>();
   const [scheduleByDefault, setScheduleByDefault] = useState(false);
   const [initialWorkflow, setInitialWorkflow] = useState<string>();
   const [initialRunInput, setInitialRunInput] = useState<RunInput>();
   const [runId, setRunId] = useState<string | undefined>(initialRunId);
+  useEffect(() => {
+    if (!launch || !launchWorkspaceId) return;
+    setTab("Runs");
+    setNewRun(true);
+    setEditingSchedule(undefined);
+    setScheduleByDefault(false);
+    setInitialWorkflow(undefined);
+    setInitialRunInput(undefined);
+    setRunObjective(launch.objective);
+    setRunFormKey(key => key + 1);
+    consumeWorkflowLaunch(launchWorkspaceId, launch.id);
+  }, [launch, launchWorkspaceId]);
   const saving = useRef(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [snapshot, setSnapshot] = useState<CatalogSnapshot>();
@@ -121,6 +138,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
   };
   const setup = () => {
     setEditorMenu(false);
+    setRunObjective("");
     setEditingSchedule(undefined);
     setInitialRunInput(undefined);
     setScheduleByDefault(false);
@@ -199,7 +217,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
                 }} />
                 {hiddenCount > 0 && <EditorMenuItem label={showHidden ? "Show visible only" : `Show hidden (${hiddenCount})`}
                   icon={showHidden ? "EyeOff" : "Eye"} onPress={() => { setEditorMenu(false); setShowHidden(value => !value); }} />}
-                <EditorMenuItem label="History & bulk" icon="History" disabled={Boolean(draft)}
+                <EditorMenuItem label="Manage workflows" icon="History" disabled={Boolean(draft)}
                   onPress={() => { setEditorMenu(false); setAdding(false); setSharing(false); setManaging(true); }} />
               </View>}
             </View>
@@ -244,8 +262,8 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
       {tab === "Library" && library && <Library catalog={library} edit={edit} cwd={workspace?.directory} wide={width >= 800} />}
       {tab === "Settings" && library && <SettingsHub catalog={library} edit={edit} cwd={workspace?.directory}
         hostId={hostId} wide={width >= 800} projectId={workspace?.projectId} />}
-      {tab === "Runs" && (newRun ? library && <RunSetup catalog={library} hostId={hostId} workspace={workspace}
-        initialWorkflow={initialWorkflow} initialInput={initialRunInput} initialObjective={initialObjective} initialSchedule={editingSchedule} scheduleByDefault={scheduleByDefault} unsaved={Boolean(draft)}
+      {tab === "Runs" && (newRun ? library && <RunSetup key={runFormKey} catalog={library} hostId={hostId} workspace={workspace}
+        initialWorkflow={initialWorkflow} initialInput={initialRunInput} initialObjective={runObjective} initialSchedule={editingSchedule} scheduleByDefault={scheduleByDefault} unsaved={Boolean(draft)}
         scheduled={() => setNewRun(false)}
         launched={run => { setRunId(run.id); setNewRun(false); setInitialRunInput(undefined); }} cancel={() => { setNewRun(false); setInitialRunInput(undefined); }} />
         : <>

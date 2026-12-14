@@ -20,16 +20,20 @@ export function WorktreeSettings({ hostId, mode = "all", selectedProjectId }: {
   const [error, setError] = useState("");
   const project = useSelectedProject(hostId, projectId);
   const ready = settings.status === "ready" ? settings : undefined;
+  const configuredGlobal = ready?.values.globalDirectory ?? "";
   const configuredProject = ready?.values.projects.find(item => item.projectId === projectId)?.directory ?? "";
+  const changedGlobal = globalDirectory.trim() !== configuredGlobal;
+  const changedProject = Boolean(projectId) && projectDirectory.trim() !== configuredProject;
+  const changed = mode === "project" ? changedProject : mode === "global" ? changedGlobal : changedGlobal || changedProject;
   useEffect(() => { if (ready) setGlobalDirectory(ready.values.globalDirectory); }, [ready?.revision]);
   useEffect(() => { setProjectDirectory(configuredProject); }, [projectId, configuredProject]);
   const save = async () => {
-    if (!ready || saving) return;
+    if (!ready || saving || !changed) return;
     setError("");
     const global = globalDirectory.trim();
     const project = projectDirectory.trim();
     const absolute = (path: string) => /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path);
-    if ((global && !absolute(global)) || (project && !absolute(project))) {
+    if ((mode !== "project" && global && !absolute(global)) || (mode !== "global" && project && !absolute(project))) {
       setError("Enter absolute folder paths on the Paseo host."); return;
     }
     setSaving(true);
@@ -55,8 +59,15 @@ export function WorktreeSettings({ hostId, mode = "all", selectedProjectId }: {
         {project?.rootPath && <View style={styles.row}><Action label="Use this project's .worktrees" icon="FolderGit2" quiet
           onPress={() => setProjectDirectory(`${project.rootPath.replace(/[\\/]$/, "")}${project.rootPath.includes("\\") ? "\\" : "/"}.worktrees`)} /></View>}
       </>}
-      <View style={styles.row}><Action label={saving ? "Saving…" : "Save worktree folders"} icon="Save" primary
-        disabled={saving} onPress={() => void save()} /></View>
+      <View style={styles.row}>
+        <Action label={saving ? "Saving…" : mode === "project" ? "Save project folder" : "Save global folder"} icon="Save" primary
+          disabled={saving || !changed} onPress={() => void save()} />
+        {mode !== "project" && Boolean(configuredGlobal || globalDirectory) && <Action label="Use default folder" icon="RotateCcw" quiet
+          disabled={saving || !globalDirectory} onPress={() => setGlobalDirectory("")} />}
+        {mode !== "global" && Boolean(projectId && (configuredProject || projectDirectory)) && <Action label="Use global folder" icon="RotateCcw" quiet
+          disabled={saving || !projectDirectory} onPress={() => setProjectDirectory("")} />}
+      </View>
+      {changed && <Text style={styles.muted}>Save to apply this folder change to new runs.</Text>}
     </View> : <Text style={styles.muted}>Loading worktree folders…</Text>}
     {(error || settings.saveError) && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.danger }]}>{error || settings.saveError}</Text>}
   </SettingsSection>;

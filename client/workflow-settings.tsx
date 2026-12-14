@@ -124,7 +124,7 @@ export function WorkflowSettings() {
   const padded = { paddingHorizontal: 12, paddingVertical: 9 };
   const divider = { borderBottomWidth: 1, borderColor: colors.border };
 
-  return <SettingsSection title="Workflow history & bulk actions" info="Edit workflows in Editor. Restore older saved versions or hide and remove several workflows here.">
+  return <SettingsSection title="Manage workflows" info="Edit workflows in Editor. Restore older saved versions or hide and remove several workflows here.">
     {disconnected ? <Action label="Reload workflows" icon="RotateCcw" onPress={() => reload(value => value + 1)} />
       : !snapshot ? <Text style={styles.muted}>Loading workflows…</Text> : <View
         style={{ width: "100%", maxWidth: 780,

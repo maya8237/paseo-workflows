@@ -1,15 +1,14 @@
 import { useEffect } from "react";
 import { useAgent, useAgents, type PluginClientContext } from "@getpaseo/plugin/client";
+import { launchWorkflowPanel } from "./workflow-launch";
 
 type AgentRef = { kind: "agent"; key: string; hostId: string; id: string };
 
 const registered = new Map<string, { count: number; remove: () => void }>();
-let launchId = 0;
-
 export function openWorkflowFromChat(client: Pick<PluginClientContext, "composers" | "workspaceLayout">,
   workspaceId: string, agentId: string) {
   const objective = client.composers({ agentId })[0]?.prompt ?? "";
-  client.workspaceLayout(workspaceId).open({ panelId: "workflows", params: { newRun: "1", objective, launchId: ++launchId } });
+  launchWorkflowPanel(client.workspaceLayout(workspaceId), objective);
 }
 
 function AgentWorkflowPill({ agent, client }: { agent: AgentRef; client: PluginClientContext }) {

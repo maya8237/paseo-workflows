@@ -3,6 +3,7 @@ import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { WorkflowPanel } from "./client/panel";
 import { WorkflowTheme } from "./client/theme";
 import { ChatWorkflowLauncher } from "./client/chat-launcher";
+import { launchWorkflowPanel } from "./client/workflow-launch";
 
 export default function contribute(client: PluginClientContext) {
   client.addScreen({
@@ -39,7 +40,7 @@ export default function contribute(client: PluginClientContext) {
   });
   client.addSlashCommand({ name: "workflow", description: "Run a saved workflow", argumentHint: "task (optional)",
     context: "agent", onSubmit({ workspaceLayout, args }) {
-      workspaceLayout.open({ panelId: "workflows", params: { newRun: "1", objective: args } });
+      launchWorkflowPanel(workspaceLayout, args);
     },
   });
   return () => {};

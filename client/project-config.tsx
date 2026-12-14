@@ -80,7 +80,7 @@ export function ProjectConfiguration({ catalog, edit, hostId, cwd, wide, initial
       </View>
       {section === "defaults" && <>
         <VariableEditor key={projectId} value={config.variables} save={variables => save({ ...config, variables })} />
-        <WorktreeSettings hostId={hostId} mode="project" selectedProjectId={projectId} />
+        <WorktreeSettings key={projectId} hostId={hostId} mode="project" selectedProjectId={projectId} />
       </>}
       {section === "library" && <Library key={projectId} catalog={effectiveCatalog} edit={edit} cwd={cwd} wide={wide}
         project={{ config, save }} />}
