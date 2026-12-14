@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { template, workflowLibrary, type Step } from "../shared/builder";
+import { catalogIssue, template, workflowLibrary, type Step } from "../shared/builder";
 import { graphIssue, migrateWorkflowGraph, workflowGraph, type GraphNode, type WorkflowGraph } from "../shared/graph";
 
 const step = (stage: Step["stage"] = "check"): Step => ({ stage, enabled: true, agentId: null, before: [], after: [], commands: [] });
@@ -97,6 +97,23 @@ test("projecting a saved pipeline for editing preserves metadata and never mutat
   assert.deepEqual(original, snapshot, "Changing projected node configuration cannot change the saved pipeline by reference.");
   assert.deepEqual(migrateWorkflowGraph(original).graph!.nodes.find(node => node.id === "check-1")!.step.commands, check.commands,
     "Discard and reopen derive clean values from the unchanged saved definition.");
+});
+
+test("custom library nodes are independent of agents and workflow copies survive library deletion", () => {
+  const values = workflowLibrary.schema.parse({});
+  const reusable = { id: "inspect", name: "Inspect", description: "Inspect the change",
+    step: { stage: "custom" as const, enabled: true, agentId: "reviewer", before: [], after: [], commands: [] } };
+  values.customNodes.push(reusable);
+  const customStep = structuredClone(reusable.step);
+  const copy: GraphNode = { id: "inspect-1", kind: "step", customNodeId: reusable.id, name: reusable.name,
+    step: customStep, next: null };
+  const flow = { ...template("empty", "custom-flow", "Custom flow"), graph: { entry: copy.id, nodes: [copy] } };
+  values.workflows.push(flow);
+  assert.equal(catalogIssue(values), undefined);
+  values.customNodes = [];
+  assert.equal(catalogIssue(values), undefined, "An inserted copy keeps its settings after its library starter is removed.");
+  copy.step.agentId = null;
+  assert.match(catalogIssue(values) ?? "", /Choose an agent or command/);
 });
 
 test("migrating pipeline retry settings respects rounds, disabled steps, and explicit existing graphs", () => {

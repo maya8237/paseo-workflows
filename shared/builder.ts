@@ -5,14 +5,14 @@ import { workflowInput } from "./inputs";
 
 export const stages = [
   "fetch", "plan", "implement", "check", "review", "fix", "final", "branch", "commit", "push",
-  "mergeRequest", "watch", "call",
+  "mergeRequest", "watch", "call", "custom",
 ] as const;
 export type Stage = typeof stages[number];
 
 const labels: Record<Stage, string> = {
   fetch: "Fetch context", plan: "Plan", implement: "Implement", check: "Run checks", review: "Code review",
   fix: "Fix findings", final: "Final checks", branch: "Branch from default",
-  commit: "Commit", push: "Push", mergeRequest: "Open or reuse MR", watch: "Watch CI jobs", call: "Call workflow",
+  commit: "Commit", push: "Push", mergeRequest: "Open or reuse MR", watch: "Watch CI jobs", call: "Call workflow", custom: "Custom node",
 };
 
 const deliveryOrder = ["branch", "commit", "review", "push", "mergeRequest", "watch", "fix", "call"] as const;
@@ -24,7 +24,7 @@ const stageOrder = {
   github: deliveryOrder,
 } as const satisfies Record<string, readonly Stage[]>;
 
-export const agentStages = new Set<Stage>(["fetch", "plan", "implement", "review", "fix"]);
+export const agentStages = new Set<Stage>(["fetch", "plan", "implement", "review", "fix", "custom"]);
 export const commandStages = new Set<Stage>(["check", "final"]);
 
 const id = z.string().regex(/^[a-z0-9-]{1,80}$/);
@@ -66,9 +66,15 @@ export const step = z.object({
   ifChecks: z.array(ifCheck).max(20).optional(),
   instructions: z.string().max(8000).optional(),
 });
+export const customNode = named.extend({
+  description: z.string().max(1000).optional(),
+  step: step.extend({ stage: z.literal("custom") }),
+});
+export type CustomNode = z.infer<typeof customNode>;
 export const graphNode = z.object({
   id, name: z.string().trim().min(1).max(100).optional(),
   kind: z.enum(["step", "condition", "retry", "legacy-delivery"]),
+  customNodeId: id.optional(),
   step,
   next: id.nullable(), failure: id.nullable().optional(),
   maxVisits: z.number().int().min(1).max(100).optional(),
@@ -208,6 +214,7 @@ const catalogSchema = z.object({
   agents: z.array(agent).max(100).default(() => defaultAgents.map(item => ({ ...item, skills: [...item.skills] }))),
   skills: z.array(skill).max(100).default([]),
   hooks: z.array(hook).max(100).default([]),
+  customNodes: z.array(customNode).max(100).default([]),
   projectConfigs: z.array(projectConfig).max(100).default([]),
 });
 
@@ -257,7 +264,7 @@ export function workflowLaunchIssue(workflows: readonly Workflow[]) {
 }
 
 export function catalogIssue(catalog: Catalog): string | undefined {
-  for (const items of [catalog.workflows, catalog.agents, catalog.skills, catalog.hooks]) {
+  for (const items of [catalog.workflows, catalog.agents, catalog.skills, catalog.hooks, catalog.customNodes]) {
     if (new Set(items.map(item => item.id)).size !== items.length) return "Each library entry needs a unique ID.";
   }
   if (new Set(catalog.projectConfigs.map(item => item.projectId)).size !== catalog.projectConfigs.length) {
@@ -298,6 +305,14 @@ export function catalogIssue(catalog: Catalog): string | undefined {
       return `Agent "${item.name}" references a missing skill.`;
     }
   }
+  for (const item of catalog.customNodes) {
+    if (item.step.agentId && !catalog.agents.some(agent => agent.id === item.step.agentId)) {
+      return `Custom node "${item.name}" references a missing agent.`;
+    }
+    if ([...item.step.before, ...item.step.after].some(ref => !catalog.hooks.some(hook => hook.id === ref))) {
+      return `Custom node "${item.name}" references a missing hook.`;
+    }
+  }
   for (const item of catalog.workflows) {
     if (new Set(item.inputs?.map(field => field.id)).size !== (item.inputs?.length ?? 0)) return `Workflow "${item.name}" needs unique input IDs.`;
     const nodes = workflowNodes(item);
@@ -329,7 +344,10 @@ export function catalogIssue(catalog: Catalog): string | undefined {
       if (node.agentId && !catalog.agents.some(agent => agent.id === node.agentId)) {
         return `${item.name} → ${stageLabel(node.stage, item.kind)} references a missing agent.`;
       }
-      if (node.enabled && agentStages.has(node.stage) && !node.agentId) {
+      if (node.enabled && node.stage === "custom" && !node.agentId && !node.commands.length) {
+        return `Choose an agent or command for ${item.name} → Custom node.`;
+      }
+      if (node.enabled && node.stage !== "custom" && agentStages.has(node.stage) && !node.agentId) {
         return `Choose an agent for ${item.name} → ${stageLabel(node.stage, item.kind)}.`;
       }
       if ([...node.before, ...node.after].some(ref => !catalog.hooks.some(hook => hook.id === ref))) {

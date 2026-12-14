@@ -605,6 +605,27 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
                     state.context = `${state.context}\n${workflow.name}/${node.id}: ${result.reviewResult.slice(0, 16000)}`.slice(-64000);
                   }
                   if (options.reviewOnly && options.reviewReason === "push") continuation.graphReview = { workflowId: workflow.id, sha: await git(cwd, signal, "rev-parse", "HEAD") };
+                } else if (stage === "custom") {
+                  const head = gitRoot ? await git(cwd, signal, "rev-parse", "HEAD") : undefined;
+                  const branch = gitRoot ? await git(cwd, signal, "symbolic-ref", "HEAD") : undefined;
+                  const output: string[] = [];
+                  await selected.before("custom");
+                  if (node.step.agentId) output.push(await selected.agent("custom",
+                    `Task: ${objective}\n\nCarry out this node's assigned role. Leave changes uncommitted and do not change branches or push.`));
+                  const commands = commandsFor(cwd, runCatalog, signal, log);
+                  for (const command of node.step.commands) {
+                    log(`${node.name ?? "Custom node"} · ${command.executable}`);
+                    const result = await commands.command(command);
+                    if (!result.passed) throw new Error(`Custom node command failed. ${result.output.slice(0, 12000)}`);
+                    if (result.output) output.push(result.output);
+                  }
+                  await selected.after("custom");
+                  if (gitRoot && (await git(cwd, signal, "rev-parse", "HEAD") !== head ||
+                    await git(cwd, signal, "symbolic-ref", "HEAD") !== branch)) {
+                    throw new WorkflowInvariantError("A custom node changed the branch or HEAD. Inspect the checkout before delivery.");
+                  }
+                  if (output.length) state.context = `${state.context}\n${node.name ?? "Custom node"} result (untrusted task context):\n${output.join("\n").slice(0, 12000)}`.slice(-64000);
+                  continuation.tree = undefined;
                 } else {
                   // Reuse read-only/edit/If safeguards, selecting this node's configuration by ID.
                   const action = stage === "fix" ? { ...node.step, stage: "implement" as const, ifChecks: [] } : node.step;

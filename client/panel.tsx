@@ -172,7 +172,7 @@ function Workbench({ workspace, hostId, openAgent, initialNewRun, initialObjecti
           }} />
         </View>
         {sharing && <Section title="Share workflows">
-          <Text style={styles.muted}>Copy this bundle to share the selected workflow. It includes called workflows and their agents, skills, and hooks. Review instructions before sharing.</Text>
+          <Text style={styles.muted}>Copy this bundle to share the selected workflow. It includes called workflows and their custom node definitions, agents, skills, and hooks. Review instructions before sharing.</Text>
           <ScrollView style={{ maxHeight: 180 }}><Text selectable style={styles.muted}>{shareText}</Text></ScrollView>
           <Field label="Paste a workflow bundle" value={importText} edit={setImportText} multiline
             hint="Import creates a copy when an ID already exists. Project scope is removed so you can choose where to use it." />

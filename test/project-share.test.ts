@@ -83,3 +83,34 @@ test("sharing includes called workflows and remaps conflicting dependencies on i
   assert.equal(imported.catalog.workflows.find(item => item.id === call.targetWorkflowId)?.name, "Default");
   assert.ok(copy.steps.find(item => item.stage === "fetch")?.agentId?.startsWith("fetcher-copy-"));
 });
+
+test("sharing carries reusable custom node definitions and their agent dependencies", () => {
+  const flow = template("empty", "custom-flow", "Custom flow");
+  const node = { id: "inspect-1", name: "Inspect", kind: "step" as const, customNodeId: "inspect",
+    step: { stage: "custom" as const, enabled: true, agentId: "reviewer", before: [], after: [], commands: [] }, next: null };
+  flow.graph = { entry: node.id, nodes: [node] };
+  const source = workflowLibrary.schema.parse({ workflows: [flow], agents: defaultAgents,
+    customNodes: [{ id: "inspect", name: "Inspect", step: node.step }] });
+  const imported = importWorkflow(source, exportWorkflow(source, flow.id));
+  const copy = imported.catalog.workflows.find(item => item.id === imported.rootId)!;
+  const copiedNode = copy.graph!.nodes[0];
+  assert.ok(copiedNode.customNodeId?.startsWith("inspect-copy-"));
+  assert.ok(copiedNode.step.agentId?.startsWith("reviewer-copy-"));
+  assert.equal(imported.catalog.customNodes.find(item => item.id === copiedNode.customNodeId)?.step.agentId,
+    copiedNode.step.agentId);
+  assert.equal(catalogIssue(imported.catalog), undefined);
+});
+
+test("a project can change a copied custom node without changing other projects", () => {
+  const shared = template("empty", "custom-flow", "Custom flow");
+  const node = { id: "inspect-1", name: "Inspect", kind: "step" as const, customNodeId: "inspect",
+    step: { stage: "custom" as const, enabled: true, agentId: "reviewer", before: [], after: [], commands: [] }, next: null };
+  shared.graph = { entry: node.id, nodes: [node] };
+  const copy = structuredClone(shared);
+  copy.graph!.nodes[0].step.agentId = "implementer";
+  const catalog = workflowLibrary.schema.parse({ workflows: [shared], agents: defaultAgents,
+    customNodes: [{ id: "inspect", name: "Inspect", step: node.step }],
+    projectConfigs: [{ projectId: "repo-a", workflows: [copy] }] });
+  assert.equal(catalogForProject(catalog, "repo-a").workflows[0].graph!.nodes[0].step.agentId, "implementer");
+  assert.equal(catalogForProject(catalog, "repo-b").workflows[0].graph!.nodes[0].step.agentId, "reviewer");
+});

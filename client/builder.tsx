@@ -8,7 +8,7 @@ import { migrateWorkflowGraph, type GraphNode } from "../shared/graph";
 import { stepIcons } from "./canvas";
 import {
   agentStages, commandStages, stageLabel, template, workflowAvailable, workflowNodes,
-  type WorkflowTemplate, type Agent, type Catalog, type Command, type Hook, type IfCheck, type Skill, type Stage, type Step, type Workflow,
+  type WorkflowTemplate, type Agent, type Catalog, type Command, type CustomNode, type Hook, type IfCheck, type Skill, type Stage, type Step, type Workflow,
 } from "../shared/builder";
 import { executeStep, type RunInput } from "../shared/workflow";
 import { Action, Checklist, Choices, Field, Section, Toggle } from "./controls";
@@ -109,6 +109,7 @@ const stepDescriptions: Record<Stage, string> = {
   mergeRequest: "Open or reuse the pull or merge request for this branch. The plugin can refresh its description from pushed changes.",
   watch: "Wait for CI jobs on the pushed commit. Choose specific jobs when you start the run or watch all jobs.",
   call: "Run another workflow in the same checkout after the preceding steps succeed.",
+  custom: "Run an existing agent, commands, or both, with optional before and after hooks.",
 };
 
 function CommandFields({ item, edit }: { item: Command; edit: (next: Command) => void }) {
@@ -318,17 +319,20 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
   const openNode = (id: string | null) => { select(id); setInspectorOpen(Boolean(id)); setAdding(false); };
   const nodeOptions = ([...new Set([...template(workflow.kind, workflow.id, workflow.name).steps.map(node => node.stage), "fetch", "call"])] as Stage[])
     .map(stage => ({ id: stage, name: stageLabel(stage, workflow.kind), icon: stepIcons[stage], description: stepDescriptions[stage], add: () => addStep(stage) }));
+  const customOptions = catalog.customNodes.map(item => ({ id: `custom-${item.id}`, name: item.name,
+    icon: stepIcons.custom, description: item.description || "Reusable node from Library → Nodes", add: () => addStep("custom", item.name, item) }));
   const controlOptions = [
-    { id: "custom-agent", name: "Custom agent", icon: "Bot", description: "Name an agent node and give it its own instructions.", add: () => addStep("implement", "Custom agent") },
+    { id: "custom-node", name: "New custom node", icon: stepIcons.custom,
+      description: "Configure an agent, commands, or both on this node.", add: () => addStep("custom", "Custom node") },
     { id: "condition", name: "Condition", icon: "GitFork", description: "Choose a path based on command results.", add: () => addControl("condition") },
     { id: "retry", name: "Retry", icon: "RotateCcw", description: "Repeat a path with an attempt limit.", add: () => addControl("retry") },
   ];
-  const matches = [...nodeOptions, ...controlOptions].filter(item => `${item.name} ${item.description}`.toLowerCase().includes(nodeQuery.toLowerCase()));
+  const matches = [...nodeOptions, ...customOptions, ...controlOptions].filter(item => `${item.name} ${item.description}`.toLowerCase().includes(nodeQuery.toLowerCase()));
   const updateStep = (next: Step) => edit({ ...workflow, graph: { ...workflow.graph,
     nodes: workflow.graph.nodes.map(node => node.id === selected ? node.kind === "legacy-delivery"
       ? { ...node, steps: node.steps!.map((step, index) => index === deliveryIndex ? next : step) } : { ...node, step: next } : node) } });
-  const addStep = (stage: Stage, name?: string) => {
-    const preset = stage === "fetch"
+  const addStep = (stage: Stage, name?: string, custom?: CustomNode) => {
+    const preset = custom ? structuredClone(custom.step) : stage === "fetch"
       ? { stage, enabled: true, agentId: null, before: [], after: [], commands: [] }
       : stage === "call"
       ? { stage, enabled: true, agentId: null, targetWorkflowId: null, before: [], after: [], commands: [] }
@@ -341,7 +345,9 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
       const id = graphNodeId(graph.nodes);
       const previous = addingAtStart ? undefined
         : graph.nodes.find(node => node.id === selected) ?? graph.nodes.find(node => !node.next && !node.failure && node.kind === "step");
-      const node: GraphNode = { id, name, kind: "step", step: { ...proposed, enabled: true }, next: addingAtStart ? graph.entry : previous?.next ?? null };
+      const node: GraphNode = { id, name, kind: "step", ...(custom ? { customNodeId: custom.id } : {}),
+        step: { ...proposed, enabled: stage === "custom" ? Boolean(proposed.enabled && (proposed.agentId || proposed.commands.length)) : true },
+        next: addingAtStart ? graph.entry : previous?.next ?? null };
       edit({ ...workflow, graph: { entry: addingAtStart ? id : graph.entry ?? id,
         nodes: [...graph.nodes.map(item => item.id === previous?.id ? { ...item, next: id } : item), node] } });
       select(id); setInspectorOpen(true);
@@ -445,6 +451,11 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
                 : stepDescriptions[step.stage]}</Text>
             {!workflow.graph && step.stage === "fix" && workflow.kind === "default" && !["check", "review", "final"].some(stage => nodes.enabled(stage as Stage)) && <Text style={[styles.body, { color: colors.danger }]}>Fix findings runs only after a check or review fails. Add and enable a check or review to connect this retry path.</Text>}
             <Toggle label="Step enabled" value={step.enabled} edit={enabled => updateStep({ ...step, enabled })} />
+            {graphNode?.kind === "step" && step.stage === "custom" && <>
+              <Field label="Node name" value={graphNode.name ?? ""} edit={name => edit({ ...workflow, graph: { ...workflow.graph,
+                nodes: workflow.graph.nodes.map(node => node.id === graphNode.id ? { ...node, name } : node) } })} />
+              {graphNode.customNodeId && <Text style={styles.muted}>Added from Library → Nodes. Changes to this copy stay in this workflow.</Text>}
+            </>}
             {step.stage === "call" && <>
               <Text style={styles.muted}>{workflow.graph ? "Run this workflow here, then continue to the next node." : "Workflow to call after this one succeeds"}</Text>
               {callTarget && callTarget.kind !== "default" && !nodes.enabled("push") &&
@@ -482,11 +493,13 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
               <Field label="Node instructions" value={step.instructions ?? ""} edit={instructions => updateStep({ ...step, instructions })}
                 multiline hint="Applies only to this node. Shared agent instructions and skills still apply."
                 placeholder="Describe what this node should do and how to check the result." />
-              <Text style={styles.muted}>Agent</Text>
+              <Text style={styles.muted}>{step.stage === "custom" ? "Agent (optional when commands are configured)" : "Agent"}</Text>
               <Choices items={visibleAgents.some(agent => agent.id === step.agentId) ? visibleAgents
                 : [...visibleAgents, ...catalog.agents.filter(agent => agent.id === step.agentId)]} selected={step.agentId ? [step.agentId] : []}
-                empty="Add an agent in Library." change={agentId => updateStep({ ...step, agentId })} />
-              {step.agentId && !step.enabled && <Action label="Detach agent" onPress={() => updateStep({ ...step, agentId: null })} />}
+                empty="Add an agent in Library." change={agentId => updateStep({ ...step, agentId,
+                  enabled: step.stage === "custom" ? true : step.enabled })} />
+              {step.agentId && (!step.enabled || (step.stage === "custom" && step.commands.length > 0)) &&
+                <Action label="Detach agent" onPress={() => updateStep({ ...step, agentId: null })} />}
               {selectedAgent && <View style={{ gap: 6, padding: 10, borderRadius: 8,
                 borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background }}>
                 <Text style={styles.caption}>AGENT INSTRUCTIONS · {selectedAgent.name}</Text>
@@ -517,6 +530,17 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
                 </View>
               ))}
               <Action label="Add check command" onPress={() => updateStep({ ...step, commands: [...step.commands, commandDefaults()] })} />
+            </>}
+            {step.stage === "custom" && <>
+              <Text style={styles.muted}>Commands run after the agent, if one is selected. A nonzero exit follows On failure.</Text>
+              {step.commands.map((item, index) => <View key={index} style={styles.section}>
+                <CommandFields item={item} edit={command => updateStep({ ...step,
+                  commands: step.commands.map((old, at) => at === index ? command : old) })} />
+                <Action label="Remove command" quiet onPress={() => updateStep({ ...step,
+                  commands: step.commands.filter((_, at) => at !== index) })} />
+              </View>)}
+              <Action label="Add command" icon="Plus" onPress={() => updateStep({ ...step,
+                enabled: true, commands: [...step.commands, commandDefaults()] })} />
             </>}
             <StepHooks key={`${graphNode?.id ?? step.stage}-${deliveryIndex}`} step={step} hooks={catalog.hooks} edit={updateStep} />
             </>}
@@ -602,11 +626,12 @@ export function FlowEditor({ workflow: savedWorkflow, catalog, edit, remove, cop
   );
 }
 
-type LibraryKind = "agents" | "skills" | "hooks";
+type LibraryKind = "agents" | "skills" | "hooks" | "nodes";
 const categories = {
   agents: { title: "Agents", icon: "Bot", add: "Add agent", hint: "Agents carry out steps such as planning, reviewing, and fixing." },
   skills: { title: "Skills", icon: "BookOpen", add: "Add skill", hint: "Skills add reusable instructions to an agent’s prompt." },
   hooks: { title: "Hooks", icon: "Terminal", add: "Add hook", hint: "Hooks run commands before or after selected steps." },
+  nodes: { title: "Nodes", icon: "Blocks", add: "Add node", hint: "Build a reusable node with an agent, commands, or both. Adding it to a workflow creates an editable copy." },
 } satisfies Record<LibraryKind, { title: string; icon: string; add: string; hint: string }>;
 
 export function Library({ catalog, edit, cwd, wide, hostId }: {
@@ -619,32 +644,39 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
   const agents = catalog.agents;
   const skills = catalog.skills;
   const hooks = catalog.hooks;
+  const customNodes = catalog.customNodes;
   const selectedAgent = kind === "agents" ? agents.find(agent => agent.id === id) : undefined;
   const selectedSkill = kind === "skills" ? skills.find(skill => skill.id === id) : undefined;
   const selectedHook = kind === "hooks" ? hooks.find(hook => hook.id === id) : undefined;
+  const selectedNode = kind === "nodes" ? customNodes.find(node => node.id === id) : undefined;
   const visibleAgents = agents.filter(agent => !agent.hidden);
-  const items = kind === "agents" ? visibleAgents : catalog[kind];
-  const entry = selectedAgent ?? selectedSkill ?? selectedHook;
+  const items = kind === "agents" ? visibleAgents : kind === "nodes" ? customNodes : catalog[kind];
+  const entry = selectedAgent ?? selectedSkill ?? selectedHook ?? selectedNode;
   const category = categories[kind];
   const configuredSteps = (flow: Workflow) => flow.graph ? flow.graph.nodes.flatMap(node => node.kind === "legacy-delivery" ? node.steps ?? [] : [node.step]) : flow.steps;
   const usedBy = selectedAgent
     ? [...catalog.workflows.flatMap(flow => workflowNodes(flow).ordered.filter(node => node.agentId === id).map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`)),
+      ...customNodes.filter(node => node.step.agentId === id).map(node => `Node ${node.name}`),
       ...catalog.projectConfigs.filter(config => config.agents.some(agent => agent.id === id)).map(config => `Project ${config.projectId}`)]
     : selectedSkill ? [...agents.filter(agent => id !== null && agent.skills.includes(id)).map(agent => agent.name),
       ...catalog.projectConfigs.filter(config => config.agents.some(agent => agent.skills.includes(id ?? ""))).map(config => `Project ${config.projectId}`)]
-      : selectedHook ? catalog.workflows.flatMap(flow => configuredSteps(flow)
+      : selectedHook ? [...catalog.workflows.flatMap(flow => configuredSteps(flow)
         .filter(node => id !== null && ([...node.before, ...node.after].includes(id) ||
           node.ifChecks?.some(check => [...check.before, ...check.after].includes(id))))
-        .map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`))
+        .map(node => `${flow.name} / ${stageLabel(node.stage, flow.kind)}`)),
+        ...customNodes.filter(node => [...node.step.before, ...node.step.after].includes(id ?? "")).map(node => `Node ${node.name}`)]
         : [];
   const updateAgent = (next: Agent) => edit({ ...catalog, agents: replace(agents, next) });
   const updateSkill = (next: Skill) => edit({ ...catalog, skills: replace(skills, next) });
   const updateHook = (next: Hook) => edit({ ...catalog, hooks: replace(hooks, next) });
+  const updateNode = (next: CustomNode) => edit({ ...catalog, customNodes: replace(customNodes, next) });
   const add = () => {
-    const key = makeId(catalog[kind], kind);
+    const key = makeId(kind === "nodes" ? customNodes : catalog[kind], kind);
     if (kind === "agents") edit({ ...catalog, agents: [...agents, { id: key, name: "New agent", provider: "codex", mode: "", instructions: "", skills: [] }] });
     if (kind === "skills") edit({ ...catalog, skills: [...skills, { id: key, name: "New skill", instructions: "" }] });
     if (kind === "hooks") edit({ ...catalog, hooks: [...hooks, { id: key, name: "New hook", enabled: false, command: commandDefaults() }] });
+    if (kind === "nodes") edit({ ...catalog, customNodes: [...customNodes, { id: key, name: "New node", description: "",
+      step: { stage: "custom", enabled: false, agentId: null, before: [], after: [], commands: [] } }] });
     select(key);
   };
   const remove = () => {
@@ -652,6 +684,7 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
     if (kind === "agents") edit({ ...catalog, agents: agents.filter(item => item.id !== id) });
     if (kind === "skills") edit({ ...catalog, skills: skills.filter(item => item.id !== id) });
     if (kind === "hooks") edit({ ...catalog, hooks: hooks.filter(item => item.id !== id) });
+    if (kind === "nodes") edit({ ...catalog, customNodes: customNodes.filter(item => item.id !== id) });
     select(null);
   };
 
@@ -659,7 +692,7 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
     <View style={styles.stack}>
       {source !== "project" && <View accessibilityRole="tablist" accessibilityLabel="Library categories"
         style={[styles.row, { borderBottomWidth: 1, borderColor: colors.border, gap: 12 }]}>
-        {(["agents", "skills", "hooks"] as const).map(key => {
+        {(["agents", "skills", "hooks", ...(source === "workflow" ? ["nodes" as const] : [])] as const).map(key => {
           const selected = kind === key;
           const color = selected ? colors.accent : colors.muted;
           return <Pressable key={key} accessibilityRole="tab" aria-selected={selected}
@@ -674,11 +707,11 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
       <View style={styles.row}>
         <Action label="Workflow library" active={source === "workflow"} onPress={() => setSource("workflow")} />
         <Action label="Per-project settings" active={source === "project"} onPress={() => setSource("project")} />
-        <Action label="From providers" active={source === "provider"} onPress={() => setSource("provider")} />
+        <Action label="From providers" active={source === "provider"} onPress={() => { if (kind === "nodes") setKind("agents"); setSource("provider"); }} />
       </View>
       {source === "project" ? <ProjectConfiguration catalog={catalog} edit={edit} hostId={hostId} cwd={cwd} wide={wide} />
-        : source === "provider" ? <ProviderLibrary kind={kind} cwd={cwd} /> : <>
-      <Text style={styles.muted}>Create and edit workflow agents, skills, and hooks here, then assign them to any compatible node. From providers lists native definitions managed by that provider; edit those in the provider’s own configuration.</Text>
+        : source === "provider" ? <ProviderLibrary kind={kind === "nodes" ? "agents" : kind} cwd={cwd} /> : <>
+      <Text style={styles.muted}>Create workflow agents, skills, hooks, and reusable nodes here. A node can use an existing agent and its skills, commands, or both. Adding a library node to a workflow creates an editable copy.</Text>
       <View style={wide ? styles.split : styles.stack}>
         <View style={[styles.section, wide && { width: 242 }, { gap: 9, padding: 12 }]}>
           <View style={styles.row}><Action label={category.add} icon="Plus" primary onPress={add} /></View>
@@ -714,6 +747,34 @@ export function Library({ catalog, edit, cwd, wide, hostId }: {
             <Text style={styles.muted}>The command runs in the workflow checkout when a step references this hook.</Text>
             <Toggle label="Hook enabled" value={selectedHook.enabled} edit={enabled => updateHook({ ...selectedHook, enabled })} />
             <CommandFields item={selectedHook.command} edit={command => updateHook({ ...selectedHook, command })} />
+          </>}
+          {selectedNode && <>
+            <Field label="Name" value={selectedNode.name} edit={name => updateNode({ ...selectedNode, name })} />
+            <Field label="Description" value={selectedNode.description ?? ""} multiline
+              hint="Shown when adding this node in the workflow editor."
+              edit={description => updateNode({ ...selectedNode, description })} />
+            <Toggle label="Enabled when added" value={selectedNode.step.enabled}
+              edit={enabled => updateNode({ ...selectedNode, step: { ...selectedNode.step, enabled } })} />
+            <Text style={styles.muted}>Choose an agent, add commands, or use both. The agent keeps its library provider, skills, and instructions.</Text>
+            <Choices items={visibleAgents} selected={selectedNode.step.agentId ? [selectedNode.step.agentId] : []}
+              empty="No agents in the library. Commands can run without an agent."
+              change={agentId => updateNode({ ...selectedNode, step: { ...selectedNode.step, agentId } })} />
+            {selectedNode.step.agentId && <Action label="Remove agent from node" quiet onPress={() =>
+              updateNode({ ...selectedNode, step: { ...selectedNode.step, agentId: null } })} />}
+            <Field label="Node instructions" value={selectedNode.step.instructions ?? ""} multiline
+              hint="Passed to the chosen agent along with its library instructions and skills."
+              edit={instructions => updateNode({ ...selectedNode, step: { ...selectedNode.step, instructions } })} />
+            <Text style={styles.heading}>Commands</Text>
+            {selectedNode.step.commands.map((item, index) => <View key={index} style={styles.section}>
+              <CommandFields item={item} edit={command => updateNode({ ...selectedNode, step: { ...selectedNode.step,
+                commands: selectedNode.step.commands.map((old, at) => at === index ? command : old) } })} />
+              <Action label="Remove command" quiet onPress={() => updateNode({ ...selectedNode, step: { ...selectedNode.step,
+                commands: selectedNode.step.commands.filter((_, at) => at !== index) } })} />
+            </View>)}
+            <Action label="Add command" icon="Plus" onPress={() => updateNode({ ...selectedNode, step: { ...selectedNode.step,
+              commands: [...selectedNode.step.commands, commandDefaults()] } })} />
+            <StepHooks step={selectedNode.step} hooks={hooks}
+              edit={next => updateNode({ ...selectedNode, step: { ...next, stage: "custom" } })} />
           </>}
           {entry && <>
             {usedBy.length > 0 && <Text style={styles.muted}>Used by {usedBy.join(", ")}. Detach these references before removing.</Text>}

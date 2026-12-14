@@ -1,9 +1,10 @@
 import { z } from "zod";
-import { agent, hook, skill, workflow, type Catalog, type Step, type Workflow } from "./builder";
+import { agent, customNode, hook, skill, workflow, type Catalog, type Step, type Workflow } from "./builder";
 
 const bundleSchema = z.object({
   format: z.literal("paseo-workflow-v1"), rootId: z.string(),
   workflows: z.array(workflow), agents: z.array(agent), skills: z.array(skill), hooks: z.array(hook),
+  customNodes: z.array(customNode).default([]),
 });
 
 function stepsOf(item: Workflow): Step[] {
@@ -22,7 +23,9 @@ export function exportWorkflow(catalog: Catalog, rootId: string): string {
     }
   };
   visit(rootId);
-  const steps = [...workflows.values()].flatMap(stepsOf);
+  const customIds = new Set([...workflows.values()].flatMap(item => item.graph?.nodes.map(node => node.customNodeId).filter(Boolean) ?? []));
+  const customNodes = catalog.customNodes.filter(item => customIds.has(item.id));
+  const steps = [...workflows.values()].flatMap(stepsOf).concat(customNodes.map(item => item.step));
   const agentIds = new Set(steps.map(step => step.agentId).filter((id): id is string => Boolean(id)));
   const agents = catalog.agents.filter(item => agentIds.has(item.id));
   const skillIds = new Set(agents.flatMap(item => item.skills));
@@ -31,7 +34,7 @@ export function exportWorkflow(catalog: Catalog, rootId: string): string {
   return JSON.stringify({ format: "paseo-workflow-v1", rootId,
     workflows: [...workflows.values()], agents,
     skills: catalog.skills.filter(item => skillIds.has(item.id)),
-    hooks: catalog.hooks.filter(item => hookIds.has(item.id)),
+    hooks: catalog.hooks.filter(item => hookIds.has(item.id)), customNodes,
   }, null, 2);
 }
 
@@ -58,6 +61,7 @@ export function importWorkflow(catalog: Catalog, source: string): { catalog: Cat
   const agentIds = allocate(catalog.agents, bundle.agents);
   const skillIds = allocate(catalog.skills, bundle.skills);
   const hookIds = allocate(catalog.hooks, bundle.hooks);
+  const customNodeIds = allocate(catalog.customNodes, bundle.customNodes);
   const stepFor = (step: Step): Step => ({ ...step,
     agentId: step.agentId ? agentIds.get(step.agentId) ?? step.agentId : step.agentId,
     targetWorkflowId: step.targetWorkflowId ? workflowIds.get(step.targetWorkflowId) ?? step.targetWorkflowId : step.targetWorkflowId,
@@ -72,6 +76,7 @@ export function importWorkflow(catalog: Catalog, source: string): { catalog: Cat
     projectId: undefined, hidden: false, customized: true,
     steps: item.steps.map(stepFor),
     graph: item.graph ? { ...item.graph, nodes: item.graph.nodes.map(node => ({ ...node,
+      customNodeId: node.customNodeId ? customNodeIds.get(node.customNodeId) ?? node.customNodeId : undefined,
       step: stepFor(node.step), steps: node.steps?.map(stepFor),
     })) } : undefined,
   }));
@@ -81,5 +86,7 @@ export function importWorkflow(catalog: Catalog, source: string): { catalog: Cat
       skills: item.skills.map(id => skillIds.get(id) ?? id), customized: true }))],
     skills: [...catalog.skills, ...bundle.skills.map(item => ({ ...item, id: skillIds.get(item.id)! }))],
     hooks: [...catalog.hooks, ...bundle.hooks.map(item => ({ ...item, id: hookIds.get(item.id)! }))],
+    customNodes: [...catalog.customNodes, ...bundle.customNodes.map(item => ({ ...item,
+      id: customNodeIds.get(item.id)!, step: { ...stepFor(item.step), stage: "custom" as const } }))],
   } };
 }

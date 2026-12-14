@@ -146,6 +146,8 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
       mode: "", instructions: "", skills: ["example-skill"] } },
     { op: "upsert_hook", hook: { id: "setup", name: "Setup hook", enabled: true,
       command: { executable: process.execPath, args: ["-e", ""], timeoutSeconds: 5 } } },
+    { op: "upsert_custom_node", node: { id: "inspect", name: "Inspect", description: "Reusable inspection",
+      step: { stage: "custom", enabled: true, agentId: "example-agent", before: ["setup"], after: [], commands: [] } } },
     { op: "upsert_workflow", workflow: { id: "test-workflow", name: "Test workflow", kind: "default",
       enabled: true, rounds: 2, steps: [] } },
     { op: "upsert_step", workflowId: "test-workflow", step },
@@ -153,6 +155,7 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
   ] });
   assert.equal(edited.isError, undefined, edited.text);
   const saved = edited.structuredContent as CatalogSnapshot;
+  assert.equal(saved.values.customNodes[0].step.agentId, "example-agent");
   const broadcast = await waitFor(() => snapshots.find(snapshot => snapshot.revision === saved.revision));
   assert.deepEqual(broadcast.values.workflows.at(-1)?.steps[0].ifChecks, [check]);
   assert.match(await readFile(join(home, "plugin-data", "paseo-workflows", "catalog.json"), "utf8"), /example-skill/);

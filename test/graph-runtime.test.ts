@@ -63,6 +63,24 @@ test("real graph runner follows node connections rather than array/stage order w
   succeeded(await f.start()); assert.equal(await readFile(join(f.repo, "trace"), "utf8"), "ab");
 });
 
+test("custom nodes run an existing agent, commands, and before and after hooks", async t => {
+  const custom = node("custom", "verify", { ...step("custom", [append("c")], "implementer"),
+    instructions: "Inspect the task as a reusable node.", before: ["before"], after: ["after"] });
+  const verify = node("verify", null, step("check", [command("require('node:assert/strict').equal(require('node:fs').readFileSync('trace','utf8'),'abcd')")]));
+  const f = await fixture(t, [workflow("custom-flow", [custom, verify])], async (prompt, _title, directory) => {
+    assert.match(prompt, /Inspect the task as a reusable node/);
+    await writeFile(join(directory, "agent-result"), "done");
+    const { appendFile } = await import("node:fs/promises");
+    await appendFile(join(directory, "trace"), "b");
+    return "Agent finished";
+  });
+  f.catalog.hooks.push({ id: "before", name: "Before", enabled: true, command: append("a") },
+    { id: "after", name: "After", enabled: true, command: append("d") });
+  succeeded(await f.start());
+  assert.equal(await readFile(join(f.repo, "trace"), "utf8"), "abcd");
+  assert.equal(f.prompts.length, 1);
+});
+
 test("condition false branches to a mid-graph workflow call and returns through call hooks before caller next", async t => {
   const gate = { ...node("gate", "not-taken", step("check", [command("process.exit(1)")]), "condition"), failure: "call" };
   const call = node("call", "after", { ...step("call"), targetWorkflowId: "child", before: ["before-call"], after: ["after-call"] });

@@ -5,7 +5,7 @@ import { useWorkflowTheme } from "./theme";
 export const stepIcons: Record<Stage, string> = {
   fetch: "Download", plan: "ListChecks", implement: "CodeXml", check: "Terminal", review: "ShieldCheck",
   fix: "Wrench", final: "ClipboardCheck", branch: "GitBranch", commit: "GitCommitHorizontal",
-  push: "Upload", mergeRequest: "GitPullRequest", watch: "Activity", call: "Workflow",
+  push: "Upload", mergeRequest: "GitPullRequest", watch: "Activity", call: "Workflow", custom: "Blocks",
 };
 
 type Point = [x: number, y: number];
