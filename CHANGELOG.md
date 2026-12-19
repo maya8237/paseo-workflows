@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.8
+
+- Present workflows, reusable agents, and provider MCP tools as the plugin's main capabilities.
+- Lead the listing with the Default workflow and show a live run and its agent chat.
+- Keep Git Repair as an optional example and move detailed feature notes to a reference page.
+
 ## 0.0.7
 
 - Update the Paseo plugin SDK to 0.22.0 and support workspaces without a project.

@@ -1,6 +1,14 @@
 # Paseo Workflows
 
-Design reusable coding workflows in Paseo. A workflow is a sequence of connected steps: it can ask an agent to do work, run checks, and hand the result to another workflow or on to a GitHub pull request or GitLab merge request. Use the visual editor, or ask a Paseo agent in a new supported chat to create workflows and reusable agents, customize their steps and instructions, and help manage runs and schedules. Enable **Allow agents to manage workflows** in **Workflows → Settings → Host → Agent tools** for chat editing.
+Turn a task into a visual workflow of Paseo agents, checks, decisions, and reusable steps. Connect nodes in the editor, run or schedule the flow, and open each agent's chat as it works. Agents can use any MCP tools configured in their selected provider, whether the task starts from Jira, Confluence, or another service. Ask a Paseo agent to help build and edit workflows by enabling **Allow agents to manage workflows** in **Workflows → Settings → Host → Agent tools**.
+
+## See it in Paseo
+
+![The Default workflow in the visual editor](assets/workflow-editor.png)
+
+![A workflow running with a Planner agent and an Open chat action](assets/workflow-run.png)
+
+![The running Planner's Paseo chat](assets/workflow-agent-chat.png)
 
 ## Install
 
@@ -16,6 +24,7 @@ In Paseo, open **Workflows → Editor**. Choose **More → New workflow** to sta
 ## Docs and support
 
 - [Plugin overview and setup](OVERVIEW.md)
+- [Feature reference](docs/REFERENCE.md)
 - [Report a bug or request a feature](https://github.com/maya8237/paseo-workflows/issues)
 - [Paseo plugin publishing guide](https://paseo.sh/docs/plugins/publishing)
 
