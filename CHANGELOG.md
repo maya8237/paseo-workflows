@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.7
+
+- Update the Paseo plugin SDK to 0.22.0 and support workspaces without a project.
+- Respect the host's agent tool and prompt capabilities when opening management chats.
+
 ## 0.0.4
 
 - Show the Git Repair delivery and CI repair steps in the editor, with direct access to each step's settings.

@@ -45,6 +45,7 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
   const request: PluginSessionOpenRequest = {
     agentId: "user-agent", workspaceId: null, provider: "claude", cwd: home, title: null,
     purpose: "interactive", reason: "create", background: false, labels: {}, metadata: {},
+    capabilities: { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: true },
     tools: [], env: {}, mcpServers: {}, appendSystemPrompt: ["Existing provider instructions"],
   };
   assert.equal(await openAgent({ request: { ...request, background: true } }), undefined);
@@ -54,6 +55,12 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
     "Workflow agents keep their native MCP configuration without plugin reference adapters.");
   const injected = await openAgent({ request: { ...request, mcpServers: nativeMcp } });
   assert.equal(injected?.tools.length, 13);
+  const unavailable = await openAgent({ request: { ...request, capabilities: {
+    ...request.capabilities, tools: false, appendSystemPrompt: false,
+  } } });
+  assert.deepEqual(unavailable?.tools, [], "Unsupported provider tools are not attached.");
+  assert.deepEqual(unavailable?.appendSystemPrompt, request.appendSystemPrompt,
+    "Unsupported system prompt additions are not attached.");
   assert.equal(injected?.appendSystemPrompt?.[0], "Existing provider instructions");
   assert.match(injected?.appendSystemPrompt?.at(-1) ?? "", /read_configuration/);
   assert.deepEqual(request.appendSystemPrompt, ["Existing provider instructions"], "Original instructions stay untouched");
@@ -71,6 +78,7 @@ test("Paseo tools share the editor catalog, enforce revisions, and run the saved
     agent: { id: request.agentId, workspaceId: null, cwd: home, provider: "claude", title: null,
       parentAgentId: null, background: false, metadata: {} },
     signal: new AbortController().signal,
+    notifications: { send: async () => ({ status: "sent" as const, notificationId: "test-notification" }) },
   } satisfies AgentToolContext;
   const call = (name: string, input: unknown = {}) => {
     const tool = injected?.tools.find(item => item.name === `paseo_workflows_${name}`);

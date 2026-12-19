@@ -102,7 +102,8 @@ async function sample(t: TestContext, scenario: "success" | "empty" | "invalid" 
         assert.equal(options.env.GITLAB_TOKEN, "");
         const request = { agentId: `sample-${turns.length}`, workspaceId: "sample", provider: "codex/sample", cwd: workspaceSource.path,
           title: options.title, purpose: "interactive", reason: "create", background: false, labels: options.labels,
-          metadata: {}, tools: [], env: options.env, mcpServers: {} } as PluginSessionOpenRequest;
+          metadata: {}, capabilities: { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: true },
+          tools: [], env: options.env, mcpServers: {} } as PluginSessionOpenRequest;
         const injected = await openAgent!({ request }, context);
         if (!options.title.endsWith("Implement")) assert.equal(options.config.options?.sandbox_mode, "read-only");
         assert.equal(injected, undefined, "Workflow agents use provider tools without plugin adapters.");

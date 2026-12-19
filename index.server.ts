@@ -110,8 +110,10 @@ export default function contribute(server: PluginServerContext) {
   server.addHook("agent.open.before", async ({ request }, context) => {
     schedules.setContext(context);
     if (request.purpose !== "interactive" || request.background || request.labels[workflowRunAgentLabel] || !await enabled()) return;
-    return { ...request, tools: [...request.tools, ...tools],
-      appendSystemPrompt: [...(request.appendSystemPrompt ?? []), agentToolGuidance] };
+    return { ...request,
+      tools: request.capabilities?.tools === false ? request.tools : [...request.tools, ...tools],
+      appendSystemPrompt: request.capabilities?.appendSystemPrompt === false ? request.appendSystemPrompt
+        : [...(request.appendSystemPrompt ?? []), agentToolGuidance] };
   });
 
   server.handle(saveCatalog, ({ revision, values }) => catalog.update(revision, () => values));
