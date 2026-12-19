@@ -42,7 +42,7 @@ export function WorkflowPanel({ workspaceId, navigation, host, params }: {
   params?: Readonly<Record<string, string | number>>;
 }) {
   const workspace = useWorkspace(workspaceId ?? "", snapshot => ({
-    id: snapshot.id, projectId: snapshot.projectId, directory: snapshot.directory, name: snapshot.title ?? snapshot.name,
+    id: snapshot.id, projectId: snapshot.projectId ?? undefined, directory: snapshot.directory, name: snapshot.title ?? snapshot.name,
   }), (left, right) => left?.id === right?.id && left?.projectId === right?.projectId &&
     left?.directory === right?.directory && left?.name === right?.name);
   const launch = useWorkflowLaunch(workspaceId);

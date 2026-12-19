@@ -1,6 +1,6 @@
 {
   "name": "paseo-workflows",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "private": true,
   "description": "Build coding workflows and repair GitHub and GitLab CI with Paseo agents.",
   "author": "maya8237",
@@ -26,7 +26,7 @@
     "check": "npm run typecheck && npm run lint && npm test"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.19.0",
+    "@getpaseo/plugin": "^0.22.0",
     "@types/node": "24.19.5",
     "@types/react": "19.2.18",
     "eslint": "10.16.0",

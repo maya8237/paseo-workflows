@@ -18,7 +18,7 @@ import { integrationDefaultVisible } from "../shared/integration-defaults";
 import { worktreeSettings } from "../shared/worktrees";
 import { catalogForProject } from "../shared/project-config";
 
-export type WorkspaceTarget = { id: string; projectId: string; directory: string; name: string };
+export type WorkspaceTarget = { id: string; projectId?: string; directory: string; name: string };
 
 export function RunSetup({ catalog, initialWorkflow, initialInput, initialObjective, workspace, hostId, unsaved, launched, scheduled, initialSchedule, scheduleByDefault, cancel }: {
   catalog: Catalog; initialWorkflow?: string; workspace?: WorkspaceTarget; hostId: string; unsaved: boolean;
