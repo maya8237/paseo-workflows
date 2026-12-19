@@ -1,7 +1,7 @@
 {
   "id": "paseo-workflows",
   "name": "Paseo Workflows",
-  "description": "Build coding workflows and agents, customize them with Paseo agents, and repair GitHub or GitLab CI.",
+  "description": "Connect Paseo agents and any provider MCP tools in visual workflows you can run, schedule, and share.",
   "requirements": {
     "paseo": ">=0.19.0"
   },
@@ -9,7 +9,8 @@
   "icon": "assets/icon.png",
   "media": [
     "assets/workflow-editor.png",
-    "assets/git-repair.png",
-    "assets/git-repair-step.png"
+    "assets/workflow-run.png",
+    "assets/workflow-agent-chat.png",
+    "assets/git-repair.png"
   ]
 }

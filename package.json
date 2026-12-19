@@ -1,8 +1,8 @@
 {
   "name": "paseo-workflows",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "private": true,
-  "description": "Build coding workflows and repair GitHub and GitLab CI with Paseo agents.",
+  "description": "Connect Paseo agents and any provider MCP tools in visual workflows you can run, schedule, and share.",
   "author": "maya8237",
   "license": "MIT",
   "repository": {
@@ -15,6 +15,7 @@
     "index.client.tsx",
     "index.server.ts",
     "assets/",
+    "docs/",
     "client/",
     "server/",
     "shared/"
