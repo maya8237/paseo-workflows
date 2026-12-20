@@ -55,6 +55,20 @@ async function fixture(t: TestContext, workflows: Workflow[], onAgent?: (prompt:
 
 function succeeded(result: Status) { assert.equal(result.phase, "succeeded", result.messages.join("\n")); }
 
+test("a Planner edit in its chat cannot change the working checkout before the next node", async t => {
+  const plan = node("plan", "check", step("plan", [], "planner"));
+  const check = node("check", null, step("check", [command("if (require('node:fs').existsSync('accidental-edit')) process.exit(1)")]));
+  const f = await fixture(t, [workflow("isolated-plan", [plan, check])], async (_prompt, _title, directory) => {
+    assert.notEqual(directory, f.repo);
+    await writeFile(join(directory, "accidental-edit"), "wrong stage");
+    return "Plan the task in the next stage.";
+  });
+  const result = await f.start();
+  assert.equal(result.phase, "failed");
+  assert.match(result.messages.at(-1) ?? "", /planner changed its isolated checkout/);
+  await assert.rejects(readFile(join(f.repo, "accidental-edit")), { code: "ENOENT" });
+});
+
 test("real graph runner follows node connections rather than array/stage order with repeated checks", async t => {
   const first = node("first", "second", step("check", [append("a")]));
   const second = node("second", "last", step("check", [append("b")]));
@@ -193,7 +207,7 @@ test("an agent HEAD or branch change is fatal rather than a recoverable graph no
     await git(directory, new AbortController().signal, "switch", "-c", "wrong-branch"); return "Plan";
   });
   const result = await f.start(); assert.equal(result.phase, "failed");
-  assert.match(result.messages.at(-1) ?? "", /changed the branch or HEAD/);
+  assert.match(result.messages.at(-1) ?? "", /planner changed its isolated checkout/);
   await assert.rejects(readFile(join(f.repo, "trace")), { code: "ENOENT" });
 });
 
