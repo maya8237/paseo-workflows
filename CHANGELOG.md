@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.9
+
+- Keep the Planner focused on planning while honoring the selected agent permission mode, including bypass permissions in Automatic mode.
+- Allow a workflow node to continue to the next node when it fails.
+- Run in the current checkout by default and reuse its Paseo workspace; creating a separate worktree remains optional.
+
 ## 0.0.8
 
 - Present workflows, reusable agents, and provider MCP tools as the plugin's main capabilities.
