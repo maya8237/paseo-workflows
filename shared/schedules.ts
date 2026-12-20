@@ -26,9 +26,11 @@ export const scheduleDraft = z.object({
   jobs: runInput.shape.jobs.optional(), waitMinutes: runInput.shape.waitMinutes.optional(),
   agentOverrides: runInput.shape.agentOverrides,
   automatic: runInput.shape.automatic,
-  checkoutMode: z.enum(["worktree", "current"]).default("worktree"), cadence,
+  checkoutMode: z.enum(["worktree", "current"]).default("current"), cadence,
 });
 const schedule = scheduleDraft.extend({
+  // Existing saved schedules that omitted this field used a worktree.
+  checkoutMode: z.enum(["worktree", "current"]).default("worktree"),
   id, enabled: z.boolean(), nextRunAt: z.number().optional(), lastRunAt: z.number().optional(),
   lastRunPhase: z.enum(["running", "succeeded", "failed", "skipped"]).optional(), lastRunId: z.string().optional(), lastMessage: z.string().optional(),
 });

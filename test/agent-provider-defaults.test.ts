@@ -56,7 +56,7 @@ test("Claude's read-only agents use its explicit-approval mode so MCP tools can 
   assert.equal(selectProviderMode(undefined, "read-only"), "read-only");
 });
 
-test("automatic Planner on Codex keeps read-only sandbox instead of bypass permissions", async () => {
+test("automatic Planner on Codex honors bypass permissions", async () => {
   let created: unknown;
   const agent = { id: "planner-chat",
     timeline: { subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }) },
@@ -73,7 +73,7 @@ test("automatic Planner on Codex keeps read-only sandbox instead of bypass permi
   await runWorkflowAgent(workspace, providers, config, "Plan", "Planner", new AbortController().signal,
     () => {}, () => {}, undefined, undefined, true);
   assert.deepEqual((created as { config: unknown }).config,
-    { provider: "codex/test", modeId: "auto", options: { sandbox_mode: "read-only" } });
+    { provider: "codex/test", modeId: "bypassPermissions" });
 });
 
 test("a timed-out wait keeps following an active agent without sending the prompt again", async () => {

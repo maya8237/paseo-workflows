@@ -172,7 +172,7 @@ async function sample(t: TestContext, scenario: "success" | "empty" | "invalid" 
     addHook: (_event: string, handler: typeof openAgent) => { openAgent = handler; },
   } as unknown as PluginServerContext);
   const started = await registered.get("workflow.start")!(runInput.parse({ workflowId: parent.id,
-    target: { kind: "directory", path: repo }, parameters: { "reference-latest.item": itemId }, objective: service === "jira" ? `Fetch the latest Jira issue using JQL ${jql}. Implement its returned description.` : "Fetch the latest opened MR from group/repo and implement its returned description.",
+    target: { kind: "directory", path: repo }, checkoutMode: "worktree", parameters: { "reference-latest.item": itemId }, objective: service === "jira" ? `Fetch the latest Jira issue using JQL ${jql}. Implement its returned description.` : "Fetch the latest opened MR from group/repo and implement its returned description.",
     remote: "origin", jobs: [], waitMinutes: 1 }), context) as Status;
   let result: Status | null = null;
   const deadline = Date.now() + 10_000;
