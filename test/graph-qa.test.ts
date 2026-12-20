@@ -34,6 +34,33 @@ test("independent graph QA: failed conditions fail or take bounded retry and lim
   assert.equal(state.stack.length, 0);
 });
 
+test("a failed node can continue to its normal next node and reports the failure", async () => {
+  const entry = workflow("continue", "first", [{ ...node("first", "second"), continueOnFailure: true }, node("second")]);
+  const trace: string[] = []; const failures: string[] = [];
+  await runGraph(entry, catalog(entry), initialGraphState(entry), hooks({
+    execute: async (_workflow, item) => { trace.push(item.id); if (item.id === "first") throw new Error("optional check failed"); },
+    continuedFailure: (_workflow, item, reason) => failures.push(`${item.id}: ${reason}`),
+  }));
+  assert.deepEqual(trace, ["first", "second"]);
+  assert.deepEqual(failures, ["first: optional check failed"]);
+});
+
+test("continue on failure also handles false conditions and called workflow failures", async () => {
+  const gate = { ...condition("gate", "call"), continueOnFailure: true };
+  const call = { ...node("call", "done"), continueOnFailure: true };
+  call.step.stage = "call"; call.step.targetWorkflowId = "child";
+  const parent = workflow("parent", "gate", [gate, call, node("done")]);
+  const child = workflow("child", "broken", [node("broken")]);
+  const trace: string[] = []; const failures: string[] = [];
+  await runGraph(parent, catalog(parent, child), initialGraphState(parent), hooks({
+    condition: async () => false,
+    execute: async (_workflow, item) => { trace.push(item.id); if (item.id === "broken") throw new Error("child failed"); },
+    continuedFailure: (_workflow, item) => failures.push(item.id),
+  }));
+  assert.deepEqual(trace, ["broken", "done"]);
+  assert.deepEqual(failures, ["gate", "call"]);
+});
+
 test("independent graph QA: disabled retry exits instead of looping and cannot hide an execution failure", async () => {
   const retry: GraphNode = { ...node("retry", "work"), kind: "retry", maxVisits: 2 };
   retry.step.enabled = false;

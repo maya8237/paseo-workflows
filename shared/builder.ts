@@ -77,6 +77,7 @@ export const graphNode = z.object({
   customNodeId: id.optional(),
   step,
   next: id.nullable(), failure: id.nullable().optional(),
+  continueOnFailure: z.boolean().optional(),
   maxVisits: z.number().int().min(1).max(100).optional(),
   position: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
   steps: z.array(step).max(100).optional(),
