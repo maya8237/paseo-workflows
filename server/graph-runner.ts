@@ -9,6 +9,7 @@ export type GraphHooks = {
   route?: "github" | "gitlab";
   checkpoint: () => Promise<void>;
   progress: (workflow: Workflow, node: GraphNode) => void;
+  continuedFailure?: (workflow: Workflow, node: GraphNode, reason: string) => void;
   execute: (workflow: Workflow, node: GraphNode, state: GraphState) => Promise<void>;
   condition: (workflow: Workflow, node: GraphNode) => Promise<boolean>;
   callHook: (workflow: Workflow, node: GraphNode, position: "before" | "after") => Promise<void>;
@@ -20,6 +21,12 @@ export function initialGraphState(workflow: Workflow): GraphState {
 
 // Traversal and checkpoints use node IDs, never stage names or array order.
 export async function runGraph(entry: Workflow, catalog: Catalog, state: GraphState, h: GraphHooks) {
+  const failed = (workflow: Workflow, node: GraphNode, error: unknown) => {
+    const reason = (error instanceof Error ? error.message : String(error)).slice(0, 16000);
+    state.feedback = reason;
+    if (!node.failure && node.continueOnFailure) h.continuedFailure?.(workflow, node, reason);
+    return node.failure ?? (node.continueOnFailure ? node.next : null);
+  };
   const prepared = (workflow: Workflow) => {
     const migrated = migrateWorkflowGraph(workflow);
     // A run paused inside the old grouped delivery node must finish on the
@@ -47,9 +54,8 @@ export async function runGraph(entry: Workflow, catalog: Catalog, state: GraphSt
         catch (error) {
           if (error instanceof WorkflowInvariantError) throw error;
           h.signal.throwIfAborted();
-          if (!call.failure) throw error;
-          state.feedback = (error instanceof Error ? error.message : String(error)).slice(0, 16000);
-          frame.nodeId = call.failure;
+          if (!call.failure && !call.continueOnFailure) throw error;
+          frame.nodeId = failed(workflow, call, error);
         }
         delete frame.afterCall;
         await h.checkpoint();
@@ -83,9 +89,9 @@ export async function runGraph(entry: Workflow, catalog: Catalog, state: GraphSt
           const passed = await h.condition(workflow, node);
           if (!passed) {
             state.feedback ||= `Condition ${node.name ?? node.id} failed.`;
-            if (!node.failure) throw new Error(`Condition ${node.name ?? node.id} failed. ${state.feedback.slice(0, 600)}`);
+            if (!node.failure && !node.continueOnFailure) throw new Error(`Condition ${node.name ?? node.id} failed. ${state.feedback.slice(0, 600)}`);
           }
-          frame.nodeId = passed ? node.next : node.failure!;
+          frame.nodeId = passed ? node.next : failed(workflow, node, state.feedback);
         }
         else if (node.kind === "step" && node.step.stage === "call") {
           const targetId = callTargetId(node.step, h.route);
@@ -110,9 +116,8 @@ export async function runGraph(entry: Workflow, catalog: Catalog, state: GraphSt
           await h.checkpoint();
         }
         h.signal.throwIfAborted();
-        if (!node.failure) throw error;
-        state.feedback = (error instanceof Error ? error.message : String(error)).slice(0, 16000);
-        frame.nodeId = node.failure;
+        if (!node.failure && !node.continueOnFailure) throw error;
+        frame.nodeId = failed(workflow, node, error);
       }
       await h.checkpoint();
     } catch (error) {
@@ -124,10 +129,9 @@ export async function runGraph(entry: Workflow, catalog: Catalog, state: GraphSt
         const caller = state.stack.at(-1)!;
         const owner = workflows.get(caller.workflowId)!;
         const call = owner.graph!.nodes.find(node => node.id === caller.afterCall);
-        if (call?.failure) {
-          caller.nodeId = call.failure;
+        if (call && (call.failure || call.continueOnFailure)) {
+          caller.nodeId = failed(owner, call, error);
           delete caller.afterCall;
-          state.feedback = (error instanceof Error ? error.message : String(error)).slice(0, 16000);
           caught = true;
           await h.checkpoint();
           break;

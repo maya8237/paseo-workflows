@@ -56,6 +56,26 @@ test("Claude's read-only agents use its explicit-approval mode so MCP tools can 
   assert.equal(selectProviderMode(undefined, "read-only"), "read-only");
 });
 
+test("automatic Planner on Codex keeps read-only sandbox instead of bypass permissions", async () => {
+  let created: unknown;
+  const agent = { id: "planner-chat",
+    timeline: { subscribe: () => Object.assign(() => {}, { ready: Promise.resolve() }) },
+    run: async () => ({ status: "idle", final: null, error: null, lastMessage: "Plan only." }),
+    archive: async () => {},
+  };
+  const workspace = { directory: "/tmp", agents: { create: async (options: unknown) => { created = options; return agent; } } } as unknown as Parameters<typeof runWorkflowAgent>[0];
+  const providers = {
+    waitForReady: async () => ({ entries: [{ provider: "codex", enabled: true, status: "ready",
+      modes: [{ id: "auto" }, { id: "bypassPermissions" }] }] }),
+    listModels: async () => ({ models: [{ id: "test", provider: "codex", label: "Test", isDefault: true }] }),
+  } as unknown as Parameters<typeof runWorkflowAgent>[1];
+  const config = { id: "planner", name: "Planner", provider: "codex", mode: "read-only", instructions: "", skills: [] };
+  await runWorkflowAgent(workspace, providers, config, "Plan", "Planner", new AbortController().signal,
+    () => {}, () => {}, undefined, undefined, true);
+  assert.deepEqual((created as { config: unknown }).config,
+    { provider: "codex/test", modeId: "auto", options: { sandbox_mode: "read-only" } });
+});
+
 test("a timed-out wait keeps following an active agent without sending the prompt again", async () => {
   let runs = 0;
   let waits = 0;

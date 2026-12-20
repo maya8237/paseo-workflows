@@ -14,7 +14,8 @@ export function graphConnectionTarget(nodes: readonly GraphNode[], positions: re
 }
 
 export function connectGraphNodes(graph: WorkflowGraph, source: string, port: "next" | "failure", target: string): WorkflowGraph {
-  return { ...graph, nodes: graph.nodes.map(node => node.id === source ? { ...node, [port]: target } : node) };
+  return { ...graph, nodes: graph.nodes.map(node => node.id === source
+    ? { ...node, [port]: target, ...(port === "failure" ? { continueOnFailure: false } : {}) } : node) };
 }
 
 export function graphClipboard(nodes: readonly GraphNode[], selected: readonly string[], entry?: string | null) {

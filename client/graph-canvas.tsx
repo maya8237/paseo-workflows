@@ -404,8 +404,13 @@ export function GraphNodeConnections({ node, graph, change, kind }: {
     <Action label={graph.entry === node.id ? "Starting node" : "Start workflow here"} active={graph.entry === node.id}
       onPress={() => change({ ...graph, entry: node.id })} />
     <CompactSelect label={node.kind === "condition" ? "On pass" : node.kind === "retry" ? "Retry target" : "Next node"} value={node.next ?? ""} options={options} onValueChange={next => update({ next: next || null })} />
-    <CompactSelect label={node.kind === "retry" ? "When retry limit is reached" : "On failure"} value={node.failure ?? ""}
-      options={[{ value: "", label: "Fail run" }, ...options.slice(1)]} onValueChange={failure => update({ failure: failure || null })} />
+    <CompactSelect label={node.kind === "retry" ? "When retry limit is reached" : "On failure"}
+      value={node.continueOnFailure && !node.failure ? "continue" : node.failure ?? ""}
+      options={[{ value: "", label: "Fail run" },
+        ...(node.kind === "retry" ? [] : [{ value: "continue", label: "Continue to next node" }]),
+        ...options.slice(1)]}
+      onValueChange={value => update({ failure: value && value !== "continue" ? value : null,
+        continueOnFailure: value === "continue" })} />
       <Text selectable style={[styles.muted, { fontSize: 10, opacity: 0.7 }]}>ID · {node.id}</Text>
     </View>}
     {node.kind === "retry" && <Field label="Maximum retry visits" value={String(node.maxVisits ?? 1)} numeric edit={text => update({ maxVisits: Number(text) })} />}

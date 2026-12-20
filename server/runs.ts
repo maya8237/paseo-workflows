@@ -541,6 +541,11 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
                 run.step = `${node.name ?? (node.kind === "condition" ? "Condition" : node.kind === "retry" ? "Retry" : stageLabel(node.step.stage, workflow.kind))} · ${node.id}`;
                 event("step", run.step, workflow.name);
               },
+              continuedFailure(workflow, node, reason) {
+                const title = `${node.name ?? stageLabel(node.step.stage, workflow.kind)} failed; continued to next node`;
+                log(`${title}. ${reason.slice(0, 1200)}`);
+                event("milestone", title, workflow.name);
+              },
               async condition(workflow, node) {
                 const commands = commandsFor(cwd, runCatalog, signal, log);
                 await commands.hooks(node.step.before, node.name ?? node.id, "before");
