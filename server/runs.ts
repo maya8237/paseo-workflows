@@ -420,9 +420,10 @@ export function createWorkflowRuns(history = createRunHistory(), notifications?:
         await history.save(runs.values());
         let agentWorkspace: Promise<ReturnType<Paseo["workspaces"]["ref"]>> | undefined;
         const workspaceForAgent = () => {
-          agentWorkspace ??= workspace?.directory === cwd ? Promise.resolve(workspace) : paseo.workspaces.create({
-            source: { kind: "directory", path: cwd }, title: `Workflow · ${workflow.name}`, background: false,
-          });
+          agentWorkspace ??= workspace?.directory === cwd ? Promise.resolve(workspace)
+            : paseo.workspaces.open ? paseo.workspaces.open({ cwd })
+            : paseo.workspaces.create({ source: { kind: "directory", path: cwd },
+              title: `Workflow · ${workflow.name}`, background: false });
           return agentWorkspace;
         };
         const checkpoint = () => history.save(runs.values());

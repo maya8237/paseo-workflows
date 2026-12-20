@@ -485,7 +485,7 @@ test("integration switches block dedicated, chained, and inferred delivery while
   assert.notEqual(await g("rev-parse", "HEAD"), base);
 });
 
-test("runs default to a worktree, can use the current checkout, and share a persistent history", async t => {
+test("runs default to the current checkout, can use a worktree, and share a persistent history", async t => {
   const directory = await mkdtemp(join(tmpdir(), "paseo-run-scope-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const repo = join(directory, "project");
@@ -516,6 +516,7 @@ test("runs default to a worktree, can use the current checkout, and share a pers
   const plainInput = runInput.parse({ ...options, target: { kind: "directory", path: plain } });
   await assert.rejects(runs.start(plainInput, catalog, context), /only in its Paseo project/);
   const projectInput = runInput.parse({ ...options, target: { kind: "project", projectId: project.projectId } });
+  assert.equal(projectInput.checkoutMode, "current");
   const finish = async (id: string) => {
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
@@ -528,7 +529,7 @@ test("runs default to a worktree, can use the current checkout, and share a pers
     }
     throw new Error("Workflow did not finish");
   };
-  const isolated = await finish((await runs.start(projectInput, catalog, context)).id);
+  const isolated = await finish((await runs.start({ ...projectInput, checkoutMode: "worktree" }, catalog, context)).id);
   assert.equal(isolated.checkoutMode, "worktree");
   assert.notEqual(isolated.checkout, repoPath);
   assert.ok(isolated.checkout?.startsWith(join(repoPath, ".worktrees")));
@@ -539,7 +540,7 @@ test("runs default to a worktree, can use the current checkout, and share a pers
   assert.equal(await g("status", "--porcelain=v1"), "", "A project-local worktree folder stays out of Git status.");
 
   folders.projects = [];
-  const global = await finish((await runs.start(projectInput, catalog, context)).id);
+  const global = await finish((await runs.start({ ...projectInput, checkoutMode: "worktree" }, catalog, context)).id);
   assert.ok(global.checkout?.startsWith(join(await realpath(folders.globalDirectory), "paseo-workflow-")));
   t.after(() => rm(join(global.checkout!, ".."), { recursive: true, force: true }));
 
@@ -577,7 +578,7 @@ test("a cancelled run resumes its saved delivery checkpoint in the same worktree
       allow, started] } });
   const context = { paseo: {} } as PluginHandlerContext;
   const input = runInput.parse({ workflowId: workflow.id, target: { kind: "directory", path: cwd },
-    objective: "Resume from a checkpoint", remote: "origin", jobs: [], waitMinutes: 1 });
+    checkoutMode: "worktree", objective: "Resume from a checkpoint", remote: "origin", jobs: [], waitMinutes: 1 });
   const waitUntil = async (check: () => Promise<boolean>) => {
     const deadline = Date.now() + 5000;
     while (!await check()) {

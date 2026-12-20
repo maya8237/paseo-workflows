@@ -35,7 +35,7 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
   const folders = useSettings(worktreeSettings);
   const { credentials } = useIntegrationCredentials();
   const [targetKind, setTargetKind] = useState<RunInput["target"]["kind"]>(initialSchedule?.target.kind ?? initialInput?.target.kind ?? (workspace ? "workspace" : "project"));
-  const [checkoutMode, setCheckoutMode] = useState<RunInput["checkoutMode"]>(initialSchedule?.checkoutMode ?? initialInput?.checkoutMode ?? "worktree");
+  const [checkoutMode, setCheckoutMode] = useState<RunInput["checkoutMode"]>(initialSchedule?.checkoutMode ?? initialInput?.checkoutMode ?? "current");
   const [automatic, setAutomatic] = useState(initialSchedule?.automatic ?? initialInput?.automatic ?? false);
   const [projectId, setProjectId] = useState(initialSchedule?.target.kind === "project" ? initialSchedule.target.projectId : initialInput?.target.kind === "project" ? initialInput.target.projectId : "");
   const [workspaceTargetId] = useState(initialInput?.target.kind === "workspace" ? initialInput.target.workspaceId : workspace?.id);
@@ -165,8 +165,8 @@ export function RunSetup({ catalog, initialWorkflow, initialInput, initialObject
           <Action label="Current checkout" icon="FolderOpen" active={checkoutMode === "current"} onPress={() => setCheckoutMode("current")} />
         </View>
         <Text style={styles.muted}>{checkoutMode === "worktree"
-          ? "Starts from the selected checkout’s current commit. Uncommitted files stay in the original checkout."
-          : "Runs in the selected folder. Use this to work on an existing PR or MR branch."}</Text>
+          ? "Creates a separate checkout and workspace from the current commit. Uncommitted files stay in the original checkout."
+          : "Runs in the selected folder and reuses its workspace. Use this for an existing PR or MR branch."}</Text>
         {checkoutMode === "worktree" && <Text style={styles.muted} selectable>Worktree folder: {worktreeFolder || "Paseo plugin data directory"}. Change the global folder in Settings → Host or this project's folder in Settings → Project → Project defaults.</Text>}
         {targetKind === "directory" && <Text style={styles.muted}>Folders without Git run in place and require Git delivery steps to be off.</Text>}
       </>}

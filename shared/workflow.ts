@@ -46,7 +46,7 @@ const summary = z.object({
 export type RunSummary = z.infer<typeof summary>;
 export const runInput = z.object({
   target,
-  checkoutMode: checkoutMode.default("worktree"),
+  checkoutMode: checkoutMode.default("current"),
   automatic: z.boolean().optional(),
   workflowId: z.string().min(1).max(80),
   parameters: inputValues.optional(),

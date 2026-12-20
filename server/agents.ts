@@ -102,14 +102,14 @@ export async function runWorkflowAgent(
   provider = model.id.startsWith(`${providerId}/`) ? model.id : `${providerId}/${model.id}`;
   signal.throwIfAborted();
   const readOnlyCodex = provider.startsWith("codex/") && config.mode === "read-only";
-  const bypass = automatic && config.mode !== "read-only"
+  const bypass = automatic
     ? selectedProvider?.modes?.find(mode => ["bypassPermissions", "bypass", "danger-full-access"].includes(mode.id)) : undefined;
   const modeId = bypass?.id ?? selectProviderMode(selectedProvider, config.mode, providerId);
   const agent = await workspace.agents.create({
     title,
     config: {
       provider,
-      ...(readOnlyCodex
+      ...(readOnlyCodex && !automatic
         ? { modeId: "auto", options: { sandbox_mode: "read-only" } }
         : modeId ? { modeId } : {}),
     },

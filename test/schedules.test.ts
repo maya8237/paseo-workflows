@@ -5,6 +5,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import { createSchedules, nextScheduleTime } from "../server/schedules";
+import { scheduleDraft, schedulesRead } from "../shared/schedules";
+
+test("new schedules use the current checkout while old saved schedules retain worktrees", () => {
+  const draft = { name: "Daily", workflowId: "default", target: { kind: "directory" as const, path: "/tmp/project" },
+    objective: "Review issues", cadence: { kind: "daily" as const, localTime: "09:00", timeZone: "UTC" } };
+  assert.equal(scheduleDraft.parse(draft).checkoutMode, "current");
+  assert.equal(schedulesRead.output.parse({ schedules: [{ ...draft, id: "daily", enabled: false }] }).schedules[0].checkoutMode, "worktree");
+});
 
 test("schedule CRUD persists and enabling assigns a future occurrence", async t => {
   const home = await mkdtemp(join(tmpdir(), "paseo-schedules-"));

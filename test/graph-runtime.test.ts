@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -54,6 +54,20 @@ async function fixture(t: TestContext, workflows: Workflow[], onAgent?: (prompt:
 }
 
 function succeeded(result: Status) { assert.equal(result.phase, "succeeded", result.messages.join("\n")); }
+
+test("a current-checkout run opens the existing workspace instead of creating another", async t => {
+  const f = await fixture(t, [workflow("reuse-workspace", [node("plan", null, step("plan", [], "planner"))])]);
+  const workspaces = f.context.paseo.workspaces as unknown as {
+    open?: (input: { cwd: string }) => Promise<unknown>;
+    create: (input: { source: { path: string } }) => Promise<unknown>;
+  };
+  const createMock = workspaces.create;
+  const opened: string[] = [];
+  workspaces.create = async () => { throw new Error("Created a duplicate workspace"); };
+  workspaces.open = async ({ cwd }) => { opened.push(cwd); return createMock({ source: { path: cwd } }); };
+  succeeded(await f.start());
+  assert.deepEqual(await Promise.all(opened.map(path => realpath(path))), [await realpath(f.repo)]);
+});
 
 test("real graph runner follows node connections rather than array/stage order with repeated checks", async t => {
   const first = node("first", "second", step("check", [append("a")]));
